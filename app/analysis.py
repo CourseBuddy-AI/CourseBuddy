@@ -12,7 +12,7 @@ features.experiment_stats() 算出 ON / OFF 兩組的比例，metrics.summary() 
 OFF 組比例是 0 時無法算相對提升（lift = None），只要 ON 組 > 0 就算達標。
 
 用法：
-    GET /admin/experiment/report.json          （admin）
+    GET /admin/experiment/report.json          （admin；?days=3 或 7，其他值回 400）
     flask --app run experiment-report           （終端機印出中文報告）
     flask --app run experiment-report --days 3  （demo 前看 3 天回訪的先行指標）
 
@@ -154,10 +154,11 @@ def format_report(r: dict) -> str:
 @bp.get("/admin/experiment/report.json")
 @role_required("admin")
 def admin_report():
-    days = request.args.get("days", 7, type=int)
-    if days not in (3, 7):
-        days = 7
-    return jsonify(report(days))
+    # 不支援的天數回 400，不默默改成 7 天，免得看報告的人誤會自己看的是幾天（#24 review）
+    days = request.args.get("days", "7")
+    if days not in ("3", "7"):
+        return jsonify(error="days must be 3 or 7"), 400
+    return jsonify(report(int(days)))
 
 
 def init_app(app) -> None:
