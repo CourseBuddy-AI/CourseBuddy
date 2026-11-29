@@ -25,8 +25,9 @@
   {% endif %}
 </header>
 <main>
-  {% with msgs = get_flashed_messages() %}
-    {% for m in msgs %}<div class="flash">{{ m }}</div>{% endfor %}
+  {# 上傳失敗（類別 upload_error:<代碼>）由 upload_form.html 顯示在上傳卡片裡，這裡跳過，避免出現兩次 #}
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+    {% for cat, m in msgs if not cat.startswith("upload_error:") %}<div class="flash">{{ m }}</div>{% endfor %}
   {% endwith %}
   {% block content %}{% endblock %}
 </main>

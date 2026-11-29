@@ -1,9 +1,21 @@
 {% extends "base.html" %}
-{% block title %}{{ code }}{% endblock %}
+{# 錯誤頁（Designer：張）：先講發生什麼事、再講可以怎麼做，錯誤代碼縮小放在上面給回報問題時用。
+   文字在 _errors.html；message 是伺服器端給的原因（__init__.py），和標題不同時才顯示。 #}
+{% from "_errors.html" import HTTP_ERRORS with context %}
+{% set e = HTTP_ERRORS.get(code) or HTTP_ERRORS[500] %}
+{% block title %}{{ e.title }}{% endblock %}
 {% block content %}
-<section class="card narrow">
-  <h1 class="errcode">{{ code }}</h1>
-  <p>{{ message }}</p>
-  <p><a href="{{ url_for('main.dashboard') }}">回到我的講義</a></p>
+<section class="card narrow error-page">
+  <p class="errcode">錯誤代碼 {{ code }}</p>
+  <h1>{{ e.title }}</h1>
+  <p>{{ e.hint }}</p>
+  {% if message and message != e.title %}<p class="muted small">系統訊息：{{ message }}</p>{% endif %}
+  <div class="actions">
+    {% if code == 401 or not g.user %}
+    <a class="btn primary" href="{{ url_for('main.login') }}">登入</a>
+    {% else %}
+    <a class="btn primary" href="{{ url_for('main.dashboard') }}">回到我的講義</a>
+    {% endif %}
+  </div>
 </section>
 {% endblock %}

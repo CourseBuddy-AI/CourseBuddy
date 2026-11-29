@@ -195,7 +195,7 @@ def upload_form():
         m = handle_upload()
     except UploadError as e:
         _log_reject(e)
-        flash(e.message)
+        flash(e.message, f"upload_error:{e.reason}")   # 類別帶錯誤代碼，upload_form.html 換成好懂的標題＋下一步（張）
         return redirect(url_for("main.dashboard"))
     flash(f"已上傳「{m.title}」，共 {len(m.pages)} 頁")
     return redirect(url_for("main.material", mid=m.id))
@@ -220,7 +220,7 @@ def _request_too_large(e):
                                getattr(g.get("user"), "id", None))
     if request.path.startswith("/api/"):
         return jsonify(error="too_large", status=413, message=message), 413
-    flash(message)
+    flash(message, "upload_error:too_large")
     return redirect(url_for("main.dashboard"))
 
 

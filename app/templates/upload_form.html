@@ -1,14 +1,39 @@
-{# 上傳表單（林）。由 dashboard.html include。檔案類型限制在伺服器端，accept 只是方便挑檔。 #}
-<form method="post" action="{{ url_for('upload.upload_form') }}" enctype="multipart/form-data" class="upload">
+{# 上傳表單（林：功能；張：版面與錯誤訊息）。由 dashboard.html include。
+   檔案類型、大小、頁數、每日次數都在伺服器端檢查（upload.py），accept 和 upload.js 只是方便使用者。
+   上傳失敗時 upload.py 用 flash 類別 "upload_error:<代碼>"，這裡把代碼換成看得懂的標題＋下一步，
+   base.html 就不會在頁面頂端重複顯示。 #}
+{% from "_errors.html" import UPLOAD_ERRORS with context %}
+{% for cat, msg in get_flashed_messages(with_categories=true) if cat.startswith("upload_error:") %}
+  {% set reason = cat.split(":", 1)[1] %}
+  {% set e = UPLOAD_ERRORS.get(reason) %}
+  <div class="upload-error" role="alert" data-reason="{{ reason }}">
+    <strong>{{ e.title if e else "上傳失敗" }}</strong>
+    <p>{{ msg }}</p>
+    {% if e %}<p class="hint">{{ e.hint }}</p>{% endif %}
+  </div>
+{% endfor %}
+<form method="post" action="{{ url_for('upload.upload_form') }}" enctype="multipart/form-data" class="upload"
+      data-max-bytes="{{ config.UPLOAD_MAX_BYTES }}">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-  <label>講義標題（可留空，預設用檔名）
-    <input type="text" name="title" maxlength="100">
+  <label class="field">
+    <span>講義標題 <span class="muted small">選填，沒填就用檔名</span></span>
+    <input type="text" name="title" maxlength="100" placeholder="例如：AI 導論 第 5 週">
   </label>
-  <label>PDF 檔
+  <label class="dropzone">
+    <span class="dz-badge" aria-hidden="true">PDF</span>
+    <span class="dz-text">
+      <strong>選擇講義 PDF</strong>
+      <span class="dz-file muted small" data-empty="還沒選檔案">還沒選檔案</span>
+    </span>
     <input type="file" name="file" accept=".pdf,application/pdf" required>
   </label>
-  <p class="muted small">
-    只接受有文字層的 PDF，最大 {{ (config.UPLOAD_MAX_BYTES // 1048576) or 1 }} MB、{{ config.UPLOAD_MAX_PAGES }} 頁。
-  </p>
-  <button class="btn primary">上傳</button>
+  <p class="dz-warn small" hidden></p>
+  <ul class="limits" aria-label="上傳限制">
+    <li>要有文字層</li>
+    <li>最大 {{ (config.UPLOAD_MAX_BYTES // 1048576) or 1 }} MB</li>
+    <li>最多 {{ config.UPLOAD_MAX_PAGES }} 頁</li>
+    <li>每天 {{ config.UPLOAD_DAILY_LIMIT }} 次</li>
+  </ul>
+  <button class="btn primary block" type="submit">上傳講義</button>
 </form>
+<script src="{{ url_for('static', filename='upload.js') }}" defer></script>
