@@ -498,7 +498,8 @@ def test_experiment_stats(app, flags_file, as_):
     go_to(app, DAY0 + timedelta(days=1))
     answer(betty, qid, 0, answer_of(app, qid, 0))                               # 隔天回來重做答對
     stats = as_("admin").get("/admin/experiment.json").get_json()
-    assert stats["h1_spaced_reminder"]["on"] == {"users_with_wrong": 1, "came_back_in_7_days": 1, "rate": 1.0}
+    assert stats["h1_spaced_reminder"]["on"] == {"users_with_wrong": 1, "came_back": 1, "window_days": 7,
+                                                 "rate": 1.0}
     assert stats["h2_ai_quiz"]["on"] == {"retried_after_wrong": 1, "correct_on_retry": 1, "rate": 1.0}
     assert stats["h1_spaced_reminder"]["off"]["rate"] is None
     assert as_("betty").get("/admin/experiment.json").status_code == 403
