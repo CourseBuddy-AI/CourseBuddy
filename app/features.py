@@ -295,7 +295,7 @@ def experiment_stats(h1_window_days: int = 7) -> dict:
                 came_back.add(a.user_id)
         n = len(wrong_first)
         out["h1_spaced_reminder"][variant] = {
-            "users_with_wrong": n, f"came_back_in_{h1_window_days}_days": len(came_back),
+            "users_with_wrong": n, "came_back": len(came_back), "window_days": h1_window_days,
             "rate": round(len(came_back) / n, 4) if n else None}
 
         # H2：第一次答錯的題，第二次作答答對的比例
