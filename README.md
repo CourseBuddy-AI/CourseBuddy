@@ -98,6 +98,8 @@ admin 登入後也可以看 `/admin/experiment/report.json`（加 `?days=3` 同�
 | `SECRET_KEY` | Session 簽章金鑰 | 是 |
 | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | Google OIDC 登入（計畫中） | Secret 是 |
 | `ALLOWED_EMAIL_DOMAIN` | 允許登入的 email 網域 | 否 |
+| `ADMIN_EMAILS` | 第一次用 Google 登入時設為 admin 的 email（逗號分隔） | 否 |
+| `BETA_TESTER_EMAILS` | 第一次用 Google 登入時設為 beta_tester 的 email（逗號分隔） | 否 |
 | `LLM_API_KEY` | AI 解析用的 LLM 金鑰；沒有時用示範文字 | 是 |
 | `LLM_MODEL` | LLM 模型名稱 | 否 |
  
