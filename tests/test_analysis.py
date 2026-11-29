@@ -20,7 +20,7 @@ CFG = {"LLM_DAILY_BUDGET_USD": 1.00, "KILL_ERROR_RATE": 0.20}
 def fake_stats(h1_on=(10, 6), h1_off=(10, 4), h2_on=(10, 8), h2_off=(10, 6)):
     """h1_* = (答錯過的人, 回來的人)；h2_* = (答錯後重做的題, 答對的題)。"""
     def h1(n, k):
-        return {"users_with_wrong": n, "came_back_in_7_days": k, "rate": round(k / n, 4) if n else None}
+        return {"users_with_wrong": n, "came_back": k, "window_days": 7, "rate": round(k / n, 4) if n else None}
 
     def h2(n, k):
         return {"retried_after_wrong": n, "correct_on_retry": k, "rate": round(k / n, 4) if n else None}
@@ -157,6 +157,13 @@ def test_three_day_leading_indicator(app, flags_file, as_):
         "h1_spaced_reminder"]["success"]["on_rate"] == 1.0
     three = admin.get("/admin/experiment/report.json?days=3").get_json()["h1_spaced_reminder"]
     assert three["window_days"] == 3 and three["success"]["on_rate"] == 0.0
+
+
+@pytest.mark.parametrize("days", ["5", "abc", ""])
+def test_unsupported_days_is_400_not_silently_7(app, as_, days):
+    r = as_("admin").get(f"/admin/experiment/report.json?days={days}")
+    assert r.status_code == 400
+    assert r.get_json() == {"error": "days must be 3 or 7"}
 
 
 def test_cli_experiment_report(app):
