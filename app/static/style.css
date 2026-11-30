@@ -132,6 +132,9 @@ h1 { font-size:22px; margin:0 0 14px; } h2 { font-size:18px; margin:0 0 12px; }
 .option input { position:absolute; opacity:0; pointer-events:none; }
 .opt-key { flex:none; width:26px; height:26px; border-radius:50%; border:1px solid var(--line); display:flex; align-items:center;
            justify-content:center; font-size:13px; font-weight:700; color:var(--muted); background:#fff; }
+/* 相鄰選擇器所有瀏覽器都支援：至少圓圈會變色、有 focus 外框；:has() 讓整列也變色（加分） */
+.option input:checked + .opt-key { background:var(--brand); border-color:var(--brand); color:#fff; }
+.option input:focus-visible + .opt-key { outline:2px solid var(--brand); outline-offset:2px; }
 .option:has(input:checked) { border-color:var(--brand); background:#eef2ff; }
 .option:has(input:checked) .opt-key { background:var(--brand); border-color:var(--brand); color:#fff; }
 .option:has(input:focus-visible) { outline:2px solid var(--brand); outline-offset:2px; }

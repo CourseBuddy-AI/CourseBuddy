@@ -9,7 +9,8 @@
   var max = parseInt(form.dataset.maxBytes || "0", 10);
 
   function mb(n) {
-    return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB";
+    // 整數就不顯示小數，跟限制標籤的「10 MB」一致
+    return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : parseFloat((n / 1048576).toFixed(1)) + " MB";
   }
 
   input.addEventListener("change", function () {

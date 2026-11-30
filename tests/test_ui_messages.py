@@ -47,7 +47,8 @@ def test_limits_in_text_follow_config(app):
     assert upload_errors["too_large"]["title"] == "檔案超過 10 MB"
     assert upload_errors["too_many_pages"]["title"] == "頁數超過 50 頁"
     assert "每天 1 次" in upload_errors["daily_limit"]["hint"]      # fixture 把上限設成 1
-    assert http_errors[429]["title"] == upload_errors["daily_limit"]["title"]
+    assert 413 not in http_errors                                  # 413 走上傳卡片的 flash，不會到錯誤頁
+    assert "上傳" in http_errors[429]["hint"] and "出題" in http_errors[429]["hint"]   # 429 上傳、出題都會用到
 
 
 # ---------------- 上傳失敗：訊息在上傳卡片裡，只出現一次 ----------------
@@ -127,3 +128,19 @@ def test_quiz_options_are_lettered_and_form_fields_unchanged(app):
     assert '<span class="opt-key" aria-hidden="true">A</span>' in html
     assert '<span class="opt-key" aria-hidden="true">D</span>' in html
     assert "第 1 題" in html and "練習題" in html
+
+
+# ---------------- 403／404 要跟 ABAC 的設計一致（Juinn review #29） ----------------
+def test_other_users_material_is_403_and_says_not_yours(app):
+    """get_material_or_abort：不是自己的講義 → 403。說明要講「不屬於你」，不能讓人以為找管理員就能看。"""
+    r = login(app, "bob").get("/materials/1")                    # 講義 1 是 alice 的
+    html = r.get_data(as_text=True)
+    assert r.status_code == 403
+    assert "這份講義或作答紀錄不屬於你" in html and "管理員也看不到" in html
+
+
+def test_missing_material_is_404_and_does_not_say_not_yours(app):
+    r = login(app, "alice").get("/materials/999")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 404
+    assert "這份講義已經刪除" in html and "不是你的" not in html and "不屬於你" not in html
