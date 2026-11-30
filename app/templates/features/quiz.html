@@ -1,21 +1,32 @@
 {% extends "base.html" %}
 {% block title %}練習題{% endblock %}
 {% block content %}
-<section class="card">
-  {% if material %}<p><a href="{{ url_for('main.material', mid=material.id) }}">← {{ material.title }}</a></p>{% endif %}
-  <h1>練習題</h1>
-  <p class="muted small">{{ '由 AI 出題' if quiz.source == 'llm' else '規則式題目（尚未設定 LLM）' }} · 共 {{ quiz.questions|length }} 題
-    {% if items|length < quiz.questions|length %} · <a href="{{ url_for('features.quiz_page', qid=quiz.id) }}">看全部題目</a>{% endif %}</p>
+{# 測驗頁（Juinn：功能；張：版面）。每題一張小卡，選項整列都可以點，選到的那一列會變色。
+   表單欄位（name="choice"、id="q-N"、action）不變，作答邏輯在 features.py。 #}
+<section class="card quiz">
+  {% if material %}<p class="back"><a href="{{ url_for('main.material', mid=material.id) }}">← {{ material.title }}</a></p>{% endif %}
+  <div class="quiz-head">
+    <h1>練習題</h1>
+    <span class="tag {{ 'ai' if quiz.source == 'llm' else 'gray' }}">{{ '由 AI 出題' if quiz.source == 'llm' else '規則式題目（尚未設定 LLM）' }}</span>
+  </div>
+  <p class="muted small">共 {{ quiz.questions|length }} 題，一題一題送出，送出後馬上知道對錯。
+    {% if items|length < quiz.questions|length %}<a href="{{ url_for('features.quiz_page', qid=quiz.id) }}">看全部題目</a>{% endif %}</p>
   {% for i, q in items %}
   <form method="post" action="{{ url_for('features.answer_page', qid=quiz.id, qi=i) }}" class="question" id="q-{{ i }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <p><strong>{{ i + 1 }}.</strong> {{ q.question }}</p>
-    {% for o in q.options %}
-    <label class="option"><input type="radio" name="choice" value="{{ o }}" required> {{ o }}</label><br>
-    {% endfor %}
-    <button class="btn small">送出</button>
+    <p class="qtext"><span class="qno">第 {{ i + 1 }} 題</span>{{ q.question }}</p>
+    <fieldset class="options">
+      <legend class="sr-only">第 {{ i + 1 }} 題的選項</legend>
+      {% for o in q.options %}
+      <label class="option">
+        <input type="radio" name="choice" value="{{ o }}" required>
+        <span class="opt-key" aria-hidden="true">{{ "ABCDEFGH"[loop.index0] }}</span>
+        <span>{{ o }}</span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <button class="btn primary small">送出</button>
   </form>
-  <hr>
   {% endfor %}
 </section>
 {% include "features/reminder_card.html" with context %}

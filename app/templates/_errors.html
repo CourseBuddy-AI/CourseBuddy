@@ -1,0 +1,34 @@
+{#- 錯誤代碼 → 給使用者看的中文（Designer：張）。
+    上傳錯誤的代碼來自 upload.py 的 UploadError(reason)，名稱跟林易達對過（#27）。
+    用法：{% from "_errors.html" import UPLOAD_ERRORS, HTTP_ERRORS with context %}
+    title 說發生什麼事；hint 說使用者接下來可以怎麼做（不重複 upload.py 的 message）。
+    HTTP_ERRORS 的 403／404 要跟 auth.get_material_or_abort() 一致：講義不存在 404、不是自己的 403（ABAC，admin 也不行）。
+    413 不列：整個請求太大時 upload._request_too_large 會改用 flash（upload_error:too_large）。
+    429 寫成通用說法：上傳（UPLOAD_DAILY_LIMIT）和出題（QUIZ_DAILY_LIMIT）超過上限都是 429。 -#}
+{%- set max_mb = (config.UPLOAD_MAX_BYTES // 1048576) or 1 -%}
+{%- set max_pages = config.UPLOAD_MAX_PAGES -%}
+{%- set daily = config.UPLOAD_DAILY_LIMIT -%}
+
+{%- set UPLOAD_ERRORS = {
+  "no_file":        {"title": "還沒選檔案",           "hint": "按「選擇檔案」挑一份 PDF，再按上傳。"},
+  "bad_extension":  {"title": "只能上傳 PDF",          "hint": "PowerPoint 或 Word 的講義，先「另存新檔」成 PDF 再上傳。"},
+  "bad_magic":      {"title": "這個檔案不是真的 PDF",   "hint": "副檔名是 .pdf，但內容不是。請從原本的程式重新匯出 PDF。"},
+  "too_large":      {"title": "檔案超過 " ~ max_mb ~ " MB", "hint": "可以只匯出需要的頁數，或用「縮小 PDF 檔案」功能壓縮後再上傳。"},
+  "empty":          {"title": "檔案是空的",           "hint": "重新下載或匯出一次，確認檔案打得開再上傳。"},
+  "encrypted":      {"title": "PDF 有設密碼",          "hint": "先用原本的程式移除密碼保護，再上傳。"},
+  "unreadable":     {"title": "讀不到這個 PDF",        "hint": "檔案可能壞掉了，重新匯出一次再試。"},
+  "no_pages":       {"title": "這個 PDF 沒有任何頁面",  "hint": "確認匯出時有選到投影片或頁面。"},
+  "too_many_pages": {"title": "頁數超過 " ~ max_pages ~ " 頁", "hint": "把講義拆成幾份（例如每週一份）分開上傳。"},
+  "no_text":        {"title": "讀不到文字",           "hint": "這可能是掃描檔或整頁圖片。請上傳可以選取文字的 PDF，才能出題。"},
+  "daily_limit":    {"title": "今天上傳次數已用完",     "hint": "明天就能再上傳（每天 " ~ daily ~ " 次）。已經上傳的講義還是可以出題、作答。"},
+} -%}
+
+{%- set HTTP_ERRORS = {
+  400: {"title": "這個操作沒辦法完成",   "hint": "頁面可能放太久，表單過期了。重新整理頁面後再試一次。"},
+  401: {"title": "請先登入",            "hint": "這個頁面要登入後才能看。"},
+  403: {"title": "你沒有權限看這個頁面",  "hint": "這份講義或作答紀錄不屬於你，只有上傳的人自己看得到（管理員也看不到）。如果是管理頁面或測試中的功能，則只開放給特定角色。"},
+  404: {"title": "找不到這個頁面",       "hint": "網址可能打錯了，或這份講義已經刪除。"},
+  405: {"title": "不能這樣操作",         "hint": "請從頁面上的按鈕操作，不要直接打開這個網址。"},
+  429: {"title": "今天的次數已經用完",     "hint": "上傳講義和出題每天都有次數上限，明天就能再用。"},
+  500: {"title": "系統出了點問題",       "hint": "不是你的錯。等一下再試一次；如果一直發生，請告訴我們。"},
+} -%}
