@@ -170,7 +170,7 @@ def test_core_features_still_work_after_kill(app, as_, betty_in_experiment):
     assert len(betty.get("/api/wrong").get_json()) >= 1        # 錯題本還在
 
 
-def test_reenable_brings_same_users_back(app, flags_file, as_, betty_in_experiment):
+def test_reenable_resumes_reminders(app, flags_file, as_, betty_in_experiment):
     betty, qid = betty_in_experiment
     kill_by_console(as_, "spaced_reminder")
     assert send(app, DAY0 + timedelta(days=1))["sent"] == 0
@@ -180,6 +180,25 @@ def test_reenable_brings_same_users_back(app, flags_file, as_, betty_in_experime
     assert r.status_code == 302
     assert betty.get("/api/flags").get_json()["spaced_reminder"] is True
     assert send(app, DAY0 + timedelta(days=1))["sent"] == 1    # 錯題資料沒丟，重開後照常提醒
+
+
+def test_reenable_brings_same_users_back(app, flags_file, as_):
+    """rollout 50：Betty、Ben 一個在 ON、一個在 OFF。關掉再重開後，兩人的分組要跟關之前一樣。
+    （rollout 100 時所有 beta_tester 都在 ON，分組就算被打亂也看不出來，所以這裡用 50。）"""
+    set_flags(flags_file, spaced_reminder={"enabled": True, "rollout": 50, "allow": []})
+    users = {uid: as_(uid) for uid in ("betty", "ben")}
+
+    before = {uid: c.get("/api/flags").get_json()["spaced_reminder"] for uid, c in users.items()}
+    assert set(before.values()) == {True, False}      # 一人 ON、一人 OFF，測試才有意義
+
+    kill_by_console(as_, "spaced_reminder")
+    assert all(c.get("/api/flags").get_json()["spaced_reminder"] is False for c in users.values())
+
+    r = as_("admin").post("/admin/flags/spaced_reminder",
+                          data={"enabled": "true", "rollout": "50", "reason": "修好了，重新開啟"})
+    assert r.status_code == 302
+    after = {uid: c.get("/api/flags").get_json()["spaced_reminder"] for uid, c in users.items()}
+    assert after == before
 
 
 def test_kill_is_audited(app, flags_file, as_, betty_in_experiment):
