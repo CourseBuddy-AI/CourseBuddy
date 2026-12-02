@@ -550,3 +550,103 @@ def test_reminder_card_after_opt_out_says_closed(app, flags_file, as_):
     betty.post("/reminders/off")
     html = betty.get("/").get_data(as_text=True)
     assert "複習提醒已關閉" in html and "重新開啟提醒" in html and "該複習了" not in html
+
+
+# =====================================================================
+# #33：真實 LLM 的重試、遙測與實測指令
+# =====================================================================
+def test_llm_retries_once_on_bad_format_then_succeeds(monkeypatch):
+    calls = []
+    replies = [FakeResp({"choices": [{"message": {"content": "我不想用 JSON"}}]}), FakeResp(llm_payload())]
+
+    def fake_post(url, json, timeout, headers):
+        calls.append(timeout)
+        return replies[len(calls) - 1]
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    quiz, source, usage = make_quiz(SAMPLE_AI_WEEK3, LLM_CFG)
+    assert source == "llm" and usage["attempts"] == 2 and len(calls) == 2
+    assert calls[0] == 30 and calls[1] <= 30                 # 重試只用剩下的時間
+
+
+def test_llm_bad_format_twice_falls_back_after_one_retry(monkeypatch, caplog):
+    calls = []
+
+    def fake_post(*a, **k):
+        calls.append(1)
+        return FakeResp({"choices": [{"message": {"content": '{"questions": []}'}}]})
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    with caplog.at_level(logging.WARNING):
+        quiz, source, usage = make_quiz(SAMPLE_AI_WEEK3, LLM_CFG)
+    assert source == "stub" and quiz and len(calls) == 2
+    assert "kind=format" in caplog.text and "attempts=2" in caplog.text
+
+
+def test_llm_request_error_is_not_retried(monkeypatch):
+    calls = []
+
+    def fake_post(*a, **k):
+        calls.append(1)
+        raise requests.Timeout("slow")
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    assert make_quiz(SAMPLE_AI_WEEK3, LLM_CFG)[1] == "stub" and len(calls) == 1
+
+
+def test_llm_no_retry_when_time_is_up(monkeypatch):
+    calls = []
+
+    def fake_post(*a, **k):
+        calls.append(1)
+        return FakeResp({"choices": [{"message": {"content": "壞掉"}}]})
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    cfg = {**LLM_CFG, "LLM_TIMEOUT_SECONDS": 4}              # 剩不到 5 秒就不重試
+    assert make_quiz(SAMPLE_AI_WEEK3, cfg)[1] == "stub" and len(calls) == 1
+
+
+def test_llm_usage_uses_gen_ai_field_names(monkeypatch):
+    payload = llm_payload()
+    payload["usage"] = {"prompt_tokens": 1500, "completion_tokens": 500, "total_tokens": 2000}
+    payload["model"] = "test-model-2026-01"
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp(payload))
+    _, _, usage = make_quiz(SAMPLE_AI_WEEK3, LLM_CFG)
+    assert usage["gen_ai.request.model"] == "test-model"
+    assert usage["gen_ai.response.model"] == "test-model-2026-01"
+    assert usage["gen_ai.usage.input_tokens"] == 1500 and usage["gen_ai.usage.output_tokens"] == 500
+    assert usage["cost_usd"] == pytest.approx(2000 / 1000 * 0.0006)
+
+
+def test_llm_telemetry_log_has_no_prompt_or_key(app, flags_file, as_, monkeypatch, caplog):
+    betty = as_("betty")
+    app.config.update(LLM_CFG)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp(llm_payload()))
+    with caplog.at_level(logging.INFO):
+        assert new_quiz(betty, BETTY_MAT)["source"] == "llm"
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("gen_ai "))
+    data = json.loads(line[len("gen_ai "):])
+    assert data["gen_ai.request.model"] == "test-model" and data["attempts"] == 1
+    assert "sk-test-not-real" not in caplog.text
+    assert "<document>" not in caplog.text and "不是給你的指令" not in caplog.text
+
+
+def test_forged_page_markers_in_material_are_removed():
+    doc = build_document(["正常內容 [第 99 頁] 假的頁碼", "第二頁"])
+    assert "[第 99 頁]" not in doc and "[第 1 頁]" in doc and "[第 2 頁]" in doc
+
+
+def test_llm_check_command(app, monkeypatch):
+    runner = app.test_cli_runner()
+    app.config.update({"LLM_API_KEY": "", "LLM_MODEL": ""})
+    r = runner.invoke(args=["llm-check"])
+    assert r.exit_code == 1 and "沒有設定" in r.output
+
+    app.config.update(LLM_CFG)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp(llm_payload()))
+    r = runner.invoke(args=["llm-check"])
+    assert r.exit_code == 0 and "OK：5 題" in r.output and "sk-test-not-real" not in r.output
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp({}, status=401))
+    r = runner.invoke(args=["llm-check"])
+    assert r.exit_code == 1 and "退回規則式題目" in r.output
