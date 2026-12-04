@@ -48,7 +48,8 @@ def create_app(config: dict | None = None) -> Flask:
     prod = app.config["APP_ENV"] == "production"
     if prod:
         app.config["SESSION_COOKIE_SECURE"] = True   # 正式環境 cookie 只走 HTTPS
-    app.config["DEMO_LOGIN"] = not prod
+    # 示範登入（選帳號就登入）只在開發環境開放；staging、production 一律走 Google OIDC
+    app.config["DEMO_LOGIN"] = app.config["APP_ENV"] == "development"
     app.config["GOOGLE_ENABLED"] = bool(app.config.get("GOOGLE_CLIENT_ID"))
 
     # 密鑰只從環境變數（本機 .env、CI 由 GitHub Secrets 注入）來；正式環境沒設定就拒絕啟動
@@ -98,7 +99,11 @@ def _register_error_handlers(app: Flask) -> None:
         code = getattr(e, "code", 500)
         if request.path.startswith("/api/"):
             return jsonify(error=e.name if hasattr(e, "name") else "error", status=code), code
-        return render_template("error.html", code=code, message=messages.get(code, "發生錯誤")), code
+        # abort(403, "原因") 給的中文說明優先（例如 Google 登入網域不符）；沒給就用預設訊息
+        custom = getattr(e, "description", None)
+        if custom == type(e).description:
+            custom = None
+        return render_template("error.html", code=code, message=custom or messages.get(code, "發生錯誤")), code
 
     for code in messages:
         app.register_error_handler(code, handle)

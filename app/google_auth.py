@@ -4,7 +4,7 @@
 
 設定步驟：
 1. Google Cloud Console → APIs & Services → Credentials → Create OAuth client ID（Web application）
-2. Authorized redirect URI：http://localhost:5000/auth/google/callback（部署後再加正式網址）
+2. Authorized redirect URI：http://localhost:5000/auth/callback（部署後再加正式網址）
 3. GOOGLE_CLIENT_ID 放 .env 或 GitHub Variables；GOOGLE_CLIENT_SECRET 放 .env 或 GitHub Secrets，不要 commit
 4. ALLOWED_EMAIL_DOMAIN 設成學校信箱網域（例如 mail.ntust.edu.tw），只允許校內帳號
 
@@ -40,14 +40,19 @@ def initial_role(email: str) -> str:
 
 
 def check_claims(info: dict) -> tuple[str, str]:
-    """驗證 id_token 解出來的使用者資料，回傳 (sub, email)；不合格直接 403。"""
+    """驗證 id_token 解出來的使用者資料，回傳 (sub, email)；不合格直接 403。
+
+    錯誤訊息會顯示在錯誤頁上，所以寫成使用者看得懂、知道下一步怎麼做的中文。
+    """
     sub = info.get("sub")
     email = (info.get("email") or "").strip().lower()
     if not sub or not email or info.get("email_verified") is not True:
-        abort(403, "Google account email is not verified")
+        current_app.logger.warning("google login rejected: email not verified")
+        abort(403, "這個 Google 帳號的 email 還沒有通過驗證，請先到 Google 帳號完成驗證再登入。")
     domain = (current_app.config.get("ALLOWED_EMAIL_DOMAIN") or "").strip().lower()
     if domain and email.rsplit("@", 1)[-1] != domain:
-        abort(403, "email domain not allowed")
+        current_app.logger.warning("google login rejected: domain not allowed")
+        abort(403, f"只開放 @{domain} 的學校帳號登入，請登出 Google 後改用學校信箱再試一次。")
     return sub, email
 
 
@@ -64,20 +69,20 @@ def init_google(app) -> None:
     )
     app.extensions["oauth"] = oauth
 
-    @app.get("/auth/google")
+    @app.get("/login/google")
     def google_login():
         extra = {"prompt": "select_account"}
         if app.config.get("ALLOWED_EMAIL_DOMAIN"):
             extra["hd"] = app.config["ALLOWED_EMAIL_DOMAIN"]  # 只是提示 Google 顯示哪個網域，真正的檢查在 callback
         return oauth.google.authorize_redirect(url_for("google_callback", _external=True), **extra)
 
-    @app.get("/auth/google/callback")
+    @app.get("/auth/callback")
     def google_callback():
         try:
             token = oauth.google.authorize_access_token()
-        except Exception as e:  # state 不符、code 無效、id_token 驗證失敗
+        except Exception as e:  # state 不符、nonce 不符、code 無效、id_token 簽章／iss／aud／exp 驗證失敗
             current_app.logger.warning("google login failed: %s", type(e).__name__)
-            abort(401)
+            abort(401, "Google 登入沒有完成或已逾時，請回登入頁重新按一次「使用學校 Google 帳號登入」。")
         sub, email = check_claims(token.get("userinfo") or {})
 
         store = current_app.extensions["store"]
