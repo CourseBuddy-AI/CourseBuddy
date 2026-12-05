@@ -15,8 +15,9 @@ jobs:
     env:
       APP_ENV: development
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
-      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-      LLM_MODEL: ${{ vars.LLM_MODEL }}
+      # 測試一律用 stub，不呼叫真的 LLM：避免每個 PR 花錢、吃掉每日呼叫上限、測試因網路忽好忽壞。
+      # 真的 LLM_API_KEY 只給部署環境；沒有明確關掉 LLM 的測試若讀到真金鑰會真的打 API。
+      LLM_API_KEY: ""
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -35,3 +36,46 @@ jobs:
           python-version: "3.12"
       - run: pip install pip-audit==2.10.1
       - run: pip-audit -r requirements.txt --strict
+
+  smoke:
+    # 用正式設定（APP_ENV=production）啟動 app，確認：
+    #   1. 必要的 secret 都設好了（少了 SECRET_KEY / GOOGLE_CLIENT_ID，create_app 會直接報錯 → job 失敗）
+    #   2. /healthz 與 /login 都回 200
+    runs-on: ubuntu-latest
+    environment: ci
+    env:
+      APP_ENV: production
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      ALLOWED_EMAIL_DOMAIN: ${{ vars.ALLOWED_EMAIL_DOMAIN }}
+      LLM_API_KEY: ""                    # smoke 不需要 LLM，也不呼叫
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Start app and smoke test
+        run: |
+          python run.py > app.log 2>&1 &
+          # 等 app 起來（最多 30 秒）
+          for i in $(seq 1 30); do
+            curl -s -o /dev/null http://127.0.0.1:5000/healthz && break
+            sleep 1
+          done
+          fail=0
+          for path in /healthz /login; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:5000$path")
+            echo "$path -> $code"
+            if [ "$code" != "200" ]; then
+              echo "::error::$path returned $code (expected 200)"
+              fail=1
+            fi
+          done
+          curl -s http://127.0.0.1:5000/healthz | grep -q '"status": *"ok"' || { echo "::error::/healthz body is not {\"status\":\"ok\"}"; fail=1; }
+          if [ "$fail" = "1" ]; then
+            echo "---- app.log ----"; cat app.log    # 只有 app 自己的 log，不含環境變數
+            exit 1
+          fi
