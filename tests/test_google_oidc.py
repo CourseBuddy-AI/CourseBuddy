@@ -8,6 +8,7 @@ state、nonce、id_token 的簽章／iss／aud／exp 檢查都由 Authlib 真的
     /auth/callback?code&state ──▶ Authlib 比對 state ──▶ 換 token（假）──▶ 驗 id_token（真）──▶ 登入
 """
 import time
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -16,6 +17,7 @@ from joserfc.jwk import RSAKey
 
 from app import create_app
 
+REPO_FLAGS = Path(__file__).resolve().parent.parent / "flags.json"
 ISSUER = "https://accounts.google.com"
 CLIENT_ID = "fake-id.apps.googleusercontent.com"
 GOOGLE_KEY = RSAKey.generate_key(2048, parameters={"kid": "google-test-key"}, private=True)
@@ -226,7 +228,7 @@ def test_login_failure_page_explains_what_to_do(gapp, monkeypatch):
 @pytest.mark.parametrize("env,demo", [("development", True), ("staging", False), ("production", False)])
 def test_demo_login_only_in_development(env, demo):
     app = create_app({"APP_ENV": env, "SECRET_KEY": "x", "GOOGLE_CLIENT_ID": CLIENT_ID,
-                      "GOOGLE_CLIENT_SECRET": "s"})
+                      "GOOGLE_CLIENT_SECRET": "s", "ALLOWED_EMAIL_DOMAIN": "mail.ntust.edu.tw"})
     c = app.test_client()
     page = c.get("/login").get_data(as_text=True)
     assert ("開發模式" in page) is demo
@@ -237,6 +239,98 @@ def test_demo_login_only_in_development(env, demo):
     assert (r.status_code == 302) is demo
     if not demo:
         assert r.status_code == 404 and logged_in_uid(c) is None
+
+
+def test_wildcard_domain_allows_any_google_account(tmp_path, monkeypatch):
+    app = create_app({"TESTING": True, "SECRET_KEY": "x", "GOOGLE_CLIENT_ID": CLIENT_ID,
+                      "GOOGLE_CLIENT_SECRET": "s", "ALLOWED_EMAIL_DOMAIN": "*",
+                      "FLAGS_FILE": str(tmp_path / "flags.json")})
+    g = FakeGoogle(app, monkeypatch)
+    g.claims = {"email": "someone@gmail.com"}
+    c = app.test_client()
+    assert callback(c, g.start(c)).status_code == 302
+    assert c.get("/api/me").get_json()["role"] == "student"
+
+
+# ---------- 錯誤頁只顯示「給使用者看」的訊息（#36 review） ----------
+@pytest.fixture
+def app(tmp_path):
+    # 覆寫 conftest 的 app：這個檔案的 login 都用 flags.json 的暫存複本，不會改到 repo 的檔案
+    flags = tmp_path / "flags.json"
+    flags.write_text(REPO_FLAGS.read_text(encoding="utf-8"), encoding="utf-8")
+    return create_app({"TESTING": True, "SECRET_KEY": "test-only", "APP_ENV": "development",
+                       "FLAGS_FILE": str(flags)})
+
+
+DEV_MESSAGES = ["CSRF token", "admin cannot demote", "rollout must be", "Traceback", "Error"]
+
+
+def _assert_no_developer_text(body):
+    for text in DEV_MESSAGES:
+        assert text not in body, f"錯誤頁出現給開發者看的訊息：{text}"
+
+
+def test_csrf_failure_page_has_no_english(login):
+    r = login("alice").post("/logout", data={"csrf": "expired-form"})
+    body = r.get_data(as_text=True)
+    assert r.status_code == 400 and "請求格式錯誤" in body
+    _assert_no_developer_text(body)
+
+
+def test_admin_demote_self_page_has_no_english(login):
+    admin = login("admin")
+    r = admin.post("/admin/users/admin/role", data={"role": "student"})
+    assert r.status_code == 400
+    _assert_no_developer_text(r.get_data(as_text=True))
+
+
+def test_flag_validation_page_has_no_english(login):
+    admin = login("admin")
+    r = admin.post("/admin/flags/ai_quiz", data={"rollout": "abc"})
+    assert r.status_code == 400
+    _assert_no_developer_text(r.get_data(as_text=True))
+
+
+# ---------- production 設定漏了就拒絕啟動（#36 review） ----------
+PROD = {"APP_ENV": "production", "SECRET_KEY": "x", "GOOGLE_CLIENT_ID": CLIENT_ID,
+        "GOOGLE_CLIENT_SECRET": "s", "ALLOWED_EMAIL_DOMAIN": "mail.ntust.edu.tw"}
+
+
+@pytest.mark.parametrize("missing,value", [
+    ("GOOGLE_CLIENT_SECRET", None), ("GOOGLE_CLIENT_SECRET", ""),
+    ("ALLOWED_EMAIL_DOMAIN", ""), ("ALLOWED_EMAIL_DOMAIN", "  "),
+])
+def test_production_refuses_to_start_without(missing, value):
+    with pytest.raises(RuntimeError, match=missing):
+        create_app({**PROD, missing: value})
+
+
+def test_production_starts_with_wildcard_domain():
+    assert create_app({**PROD, "ALLOWED_EMAIL_DOMAIN": "*"}).config["ALLOWED_EMAIL_DOMAIN"] == "*"
+
+
+def test_staging_does_not_require_domain():
+    create_app({**PROD, "APP_ENV": "staging", "ALLOWED_EMAIL_DOMAIN": ""})
+
+
+# ---------- HTTPS 反向代理後面的 redirect_uri（#36 review） ----------
+PROXY = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": "coursebuddy.onrender.com"}
+
+
+def test_production_behind_https_proxy_uses_https_redirect_uri(monkeypatch):
+    app = create_app(PROD)
+    FakeGoogle(app, monkeypatch)
+    r = app.test_client().get("/login/google", headers=PROXY)
+    q = parse_qs(urlparse(r.headers["Location"]).query)
+    assert q["redirect_uri"] == ["https://coursebuddy.onrender.com/auth/callback"]
+
+
+def test_development_ignores_forwarded_headers(gapp, monkeypatch):
+    # 本機沒有代理，不能讓任何人用 header 改掉 redirect_uri
+    FakeGoogle(gapp, monkeypatch)
+    r = gapp.test_client().get("/login/google", headers=PROXY)
+    q = parse_qs(urlparse(r.headers["Location"]).query)
+    assert q["redirect_uri"] == ["http://localhost/auth/callback"]
 
 
 # ---------- 登出 ----------

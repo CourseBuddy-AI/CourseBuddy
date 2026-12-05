@@ -97,7 +97,7 @@ admin 登入後也可以看 `/admin/experiment/report.json`（加 `?days=3` 同�
 | `APP_ENV` | 執行環境：`development` 才有示範登入；`staging`、`production` 只能用 Google 登入 | 否 |
 | `SECRET_KEY` | Session 簽章金鑰 | 是 |
 | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | Google OIDC 登入；沒設定時不會出現 Google 登入按鈕 | Secret 是 |
-| `ALLOWED_EMAIL_DOMAIN` | 只允許這個網域登入（例：`mail.ntust.edu.tw`），其他網域回 403 | 否 |
+| `ALLOWED_EMAIL_DOMAIN` | 只允許這個網域登入（例：`mail.ntust.edu.tw`），其他網域回 403；production 必填，不限網域要明確填 `*` | 否 |
 | `ADMIN_EMAILS` | 第一次用 Google 登入時設為 admin 的 email（逗號分隔） | 否 |
 | `BETA_TESTER_EMAILS` | 第一次用 Google 登入時設為 beta_tester 的 email（逗號分隔） | 否 |
 | `LLM_API_KEY` | AI 解析用的 LLM 金鑰；沒有時用示範文字 | 是 |
@@ -119,6 +119,9 @@ admin 登入後也可以看 `/admin/experiment/report.json`（加 `?days=3` 同�
 - 第一次登入依 `ADMIN_EMAILS`、`BETA_TESTER_EMAILS` 指派角色，其他人是 student；之後改角色用 `/admin/users`
 - `email_verified` 不是 `true`、網域不符：403，錯誤頁顯示原因；`state` 不符、按取消、token 無效：401
 - 登入成功會換新 session（防 session fixation）
+- production 缺 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ALLOWED_EMAIL_DOMAIN` 任一個就拒絕啟動
+- production 信任一層 HTTPS 反向代理（ProxyFix），`redirect_uri` 會是 `https://正式網址/auth/callback`
+- 錯誤頁只顯示 `abort_user()` 給的中文說明；一般 `abort(400, "...")` 的說明是給開發者看的，不會顯示
 
 ## 安全設計（DevSecOps）
  

@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 
 from flask import abort, current_app, g, redirect, request, session, url_for
 
+from werkzeug.exceptions import default_exceptions
+
 from .store import Material, User
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -58,6 +60,17 @@ def csrf_token() -> str:
     if "csrf" not in session:
         session["csrf"] = secrets.token_urlsafe(32)
     return session["csrf"]
+
+
+def abort_user(code: int, message: str):
+    """丟出 HTTP 錯誤，並把 message 顯示在錯誤頁上給使用者看。
+
+    一般的 abort(400, "...") 帶的是給開發者看的說明（常常是英文或內部例外），錯誤頁不會顯示，
+    只會顯示預設的中文訊息。只有要讓使用者知道原因與下一步時，才用這個函式。
+    """
+    exc = default_exceptions[code](description=message)
+    exc.user_message = message
+    raise exc
 
 
 def csrf_protect() -> None:

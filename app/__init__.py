@@ -16,6 +16,7 @@ import secrets
 from datetime import timedelta
 
 from flask import Flask, jsonify, render_template, request
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .auth import csrf_protect, csrf_token, load_user
 from .store import Store
@@ -57,8 +58,19 @@ def create_app(config: dict | None = None) -> Flask:
         if app.config["APP_ENV"] == "production":
             raise RuntimeError("SECRET_KEY must be set in production")
         app.config["SECRET_KEY"] = secrets.token_hex(32)  # 開發用：每次重啟都不同
-    if app.config["APP_ENV"] == "production" and not app.config["GOOGLE_ENABLED"]:
-        raise RuntimeError("GOOGLE_CLIENT_ID must be set in production (demo login is disabled)")
+    if prod:
+        # 正式環境只能用 Google 登入：設定漏了就拒絕啟動，部署（#38 smoke job）當下就會發現，不要等到有人登入才失敗
+        if not app.config["GOOGLE_ENABLED"]:
+            raise RuntimeError("GOOGLE_CLIENT_ID must be set in production (demo login is disabled)")
+        if not app.config.get("GOOGLE_CLIENT_SECRET"):
+            raise RuntimeError("GOOGLE_CLIENT_SECRET must be set in production")
+        # fail closed：沒設網域就拒絕啟動，避免漏設時對所有 Google 帳號開放；真的不限網域要明確設 "*"
+        if not (app.config.get("ALLOWED_EMAIL_DOMAIN") or "").strip():
+            raise RuntimeError('ALLOWED_EMAIL_DOMAIN must be set in production (use "*" to allow any domain)')
+        # Render / Fly 等平台由 HTTPS 反向代理轉給 app，Flask 收到的是 http；
+        # 信任一層代理的 X-Forwarded-Proto／Host，Google 的 redirect_uri 才會是 https://正式網址/auth/callback
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+        app.config["PREFERRED_URL_SCHEME"] = "https"
 
     logging.basicConfig(level=logging.INFO)
     app.extensions["store"] = Store()
@@ -99,11 +111,9 @@ def _register_error_handlers(app: Flask) -> None:
         code = getattr(e, "code", 500)
         if request.path.startswith("/api/"):
             return jsonify(error=e.name if hasattr(e, "name") else "error", status=code), code
-        # abort(403, "原因") 給的中文說明優先（例如 Google 登入網域不符）；沒給就用預設訊息
-        custom = getattr(e, "description", None)
-        if custom == type(e).description:
-            custom = None
-        return render_template("error.html", code=code, message=custom or messages.get(code, "發生錯誤")), code
+        # 只顯示用 abort_user() 主動標記的訊息；一般 abort 帶的是給開發者看的說明（英文、內部例外），不給使用者看
+        message = getattr(e, "user_message", None) or messages.get(code, "發生錯誤")
+        return render_template("error.html", code=code, message=message), code
 
     for code in messages:
         app.register_error_handler(code, handle)

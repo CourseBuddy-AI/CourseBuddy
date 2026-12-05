@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from flask import abort, current_app, redirect, url_for
 
-from .auth import start_session
+from .auth import abort_user, start_session
 from .store import User
 
 GOOGLE_METADATA_URL = "https://accounts.google.com/.well-known/openid-configuration"
@@ -48,11 +48,11 @@ def check_claims(info: dict) -> tuple[str, str]:
     email = (info.get("email") or "").strip().lower()
     if not sub or not email or info.get("email_verified") is not True:
         current_app.logger.warning("google login rejected: email not verified")
-        abort(403, "這個 Google 帳號的 email 還沒有通過驗證，請先到 Google 帳號完成驗證再登入。")
+        abort_user(403, "這個 Google 帳號的 email 還沒有通過驗證，請先到 Google 帳號完成驗證再登入。")
     domain = (current_app.config.get("ALLOWED_EMAIL_DOMAIN") or "").strip().lower()
-    if domain and email.rsplit("@", 1)[-1] != domain:
+    if domain and domain != "*" and email.rsplit("@", 1)[-1] != domain:
         current_app.logger.warning("google login rejected: domain not allowed")
-        abort(403, f"只開放 @{domain} 的學校帳號登入，請登出 Google 後改用學校信箱再試一次。")
+        abort_user(403, f"只開放 @{domain} 的學校帳號登入，請登出 Google 後改用學校信箱再試一次。")
     return sub, email
 
 
@@ -82,7 +82,7 @@ def init_google(app) -> None:
             token = oauth.google.authorize_access_token()
         except Exception as e:  # state 不符、nonce 不符、code 無效、id_token 簽章／iss／aud／exp 驗證失敗
             current_app.logger.warning("google login failed: %s", type(e).__name__)
-            abort(401, "Google 登入沒有完成或已逾時，請回登入頁重新按一次「使用學校 Google 帳號登入」。")
+            abort_user(401, "Google 登入沒有完成或已逾時，請回登入頁重新按一次「使用學校 Google 帳號登入」。")
         sub, email = check_claims(token.get("userinfo") or {})
 
         store = current_app.extensions["store"]
