@@ -101,4 +101,4 @@ def admin_set_role(uid: str):
 
 @bp.get("/healthz")
 def healthz():
-    return {"status": "ok"}
+    return {"status": "down"}, 500   # DEMO：故意弄壞，驗證 smoke 會失敗（不要合併）
