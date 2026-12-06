@@ -45,11 +45,15 @@ jobs:
     environment: ci
     env:
       APP_ENV: production
-      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      # Dependabot 開的 PR 拿不到一般 Actions／Environment secrets（只拿得到 Dependabot secrets），
+      # 少了 secret，production 設定會拒絕啟動，smoke 會永遠紅燈。
+      # 所以 Dependabot PR 改用假值：仍然驗證「新版套件能讓 app 正常啟動、頁面回 200」；
+      # 其他 PR 一律用真的 secret，漏設就失敗。假值不能用來登入，也不會呼叫任何外部服務。
+      SECRET_KEY: ${{ github.actor == 'dependabot[bot]' && 'smoke-dummy-secret-key' || secrets.SECRET_KEY }}
       # Client ID 不是機密（登入時會出現在瀏覽器網址列），放 Variables；也相容放在 Secrets 的情況
-      GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
-      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-      ALLOWED_EMAIL_DOMAIN: ${{ vars.ALLOWED_EMAIL_DOMAIN }}
+      GOOGLE_CLIENT_ID: ${{ github.actor == 'dependabot[bot]' && 'smoke-dummy.apps.googleusercontent.com' || vars.GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ github.actor == 'dependabot[bot]' && 'smoke-dummy-client-secret' || secrets.GOOGLE_CLIENT_SECRET }}
+      ALLOWED_EMAIL_DOMAIN: ${{ github.actor == 'dependabot[bot]' && 'example.edu' || vars.ALLOWED_EMAIL_DOMAIN }}
       LLM_API_KEY: ""                    # smoke 不需要 LLM，也不呼叫
     steps:
       - uses: actions/checkout@v7
