@@ -36,7 +36,7 @@ from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, r
 from . import metrics
 from .auth import get_material_or_abort, login_required, role_required
 from .flags import enabled_for, feature_required, still_on, variant_of
-from .quiz_engine import REVIEW_OFFSETS, make_quiz, review_schedule
+from .quiz_engine import REVIEW_OFFSETS, llm_configured, make_quiz, review_schedule
 
 bp = Blueprint("features", __name__)
 
@@ -48,6 +48,14 @@ CONFIG_DEFAULTS = {
 }
 # 密鑰與模型只從環境變數讀（本機 .env，CI 由 GitHub Secrets / Variables 注入）
 ENV_KEYS = ("LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL")
+
+# `flask --app run llm-check` 用的兩頁示範講義：實測 LLM 時不需要先上傳 PDF
+LLM_CHECK_PAGES = [
+    "機器學習分成監督式學習、非監督式學習與強化學習。監督式學習（supervised learning）使用有標籤的資料訓練模型，"
+    "例如分類與迴歸。過擬合（overfitting）是指模型把訓練資料的雜訊也記住，導致在新資料上表現變差。",
+    "常見避免過擬合的方法有正規化（regularization）、交叉驗證（cross-validation）與 Dropout。"
+    "神經網路透過反向傳播（backpropagation）計算梯度，再交給最佳化器（例如 SGD、Adam）更新權重。",
+]
 
 
 # ---------------- 資料（先放記憶體，和 store.py 一樣） ----------------
@@ -172,9 +180,12 @@ def create_quiz(material) -> Quiz:
     questions, source, usage = make_quiz(material.pages, cfg, seed=seed,
                                          n=cfg["QUIZ_QUESTIONS"], budget_left=budget_left)
     fs().quota[key] += 1
-    if usage:
-        metrics.record("llm_call", "ai_quiz", user=g.user,
-                       cost_usd=usage["cost_usd"], latency_ms=usage["latency_ms"])
+    if usage:      # 成功或失敗都記：失敗的呼叫一樣花錢（#35 review）
+        metrics.record_llm_call(user=g.user, success=usage["success"],
+                                model=usage["gen_ai.request.model"],
+                                input_tokens=usage["gen_ai.usage.input_tokens"],
+                                output_tokens=usage["gen_ai.usage.output_tokens"],
+                                latency_ms=usage["latency_ms"], cost_usd=usage["cost_usd"])
     quiz = fs().add_quiz(material.id, g.user.id, questions, source, today())
     current_app.logger.info("quiz created uid=%s material=%s quiz=%s source=%s n=%d",
                             g.user.id, material.id, quiz.id, source, len(questions))
@@ -516,6 +527,28 @@ def init_app(app) -> None:
         reminder_card=reminder_card,
         review_offsets=REVIEW_OFFSETS,
     )
+
+    @app.cli.command("llm-check")
+    def llm_check_cmd():
+        """用示範講義實測一次 LLM 出題（真的會呼叫 API、花一點點錢）。失敗時結束碼為 1。"""
+        cfg = app.config
+        if not llm_configured(cfg):
+            click.echo("LLM_API_KEY 或 LLM_MODEL 沒有設定，出題會用規則式題目。")
+            raise SystemExit(1)
+        click.echo(f"model={cfg['LLM_MODEL']} base_url={cfg.get('LLM_BASE_URL') or 'https://api.openai.com/v1'}")
+        questions, source, usage = make_quiz(LLM_CHECK_PAGES, cfg, n=cfg["QUIZ_QUESTIONS"])
+        if source != "llm":
+            click.echo("LLM 呼叫失敗，已退回規則式題目；原因請看上面的 warning log。")
+            raise SystemExit(1)
+        click.echo(f"OK：{len(questions)} 題，耗時 {usage['latency_ms']} ms，"
+                   f"input {usage['gen_ai.usage.input_tokens']} / output {usage['gen_ai.usage.output_tokens']} tokens，"
+                   f"約 ${usage['cost_usd']:.5f}，嘗試 {usage['attempts']} 次")
+        if usage["latency_ms"] > cfg["H2_MAX_P95_MS"]:
+            click.echo(f"注意：出題超過 {cfg['H2_MAX_P95_MS']} ms。解析是出題時一起產生的，"
+                       "學生看解析不用再等 LLM，但出題本身會讓使用者等比較久。")
+        q = questions[0]
+        click.echo(f"範例：{q['question']}\n  選項：{' / '.join(q['options'])}\n  答案：{q['answer']}"
+                   f"（第 {q['page']} 頁）\n  解析：{q['explanation']}")
 
     @app.cli.command("send-reminders")
     def send_reminders_cmd():
