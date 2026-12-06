@@ -97,7 +97,7 @@ admin 登入後也可以看 `/admin/experiment/report.json`（加 `?days=3` 同�
 | `APP_ENV` | 執行環境：`development` 才有示範登入；`staging`、`production` 只能用 Google 登入 | 否 |
 | `SECRET_KEY` | Session 簽章金鑰 | 是 |
 | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | Google OIDC 登入；沒設定時不會出現 Google 登入按鈕 | Secret 是 |
-| `ALLOWED_EMAIL_DOMAIN` | 只允許這個網域登入（例：`mail.ntust.edu.tw`），其他網域回 403；production 必填，不限網域要明確填 `*` | 否 |
+| `ALLOWED_EMAIL_DOMAIN` | 只允許這個網域登入（台科 Google 帳號是 `gapps.ntust.edu.tw`；`mail.ntust.edu.tw` 不是 Google 帳號），其他網域回 403；production 必填，不限網域要明確填 `*` | 否 |
 | `ADMIN_EMAILS` | 第一次用 Google 登入時設為 admin 的 email（逗號分隔） | 否 |
 | `BETA_TESTER_EMAILS` | 第一次用 Google 登入時設為 beta_tester 的 email（逗號分隔） | 否 |
 | `LLM_API_KEY` | AI 解析用的 LLM 金鑰；沒有時用示範文字 | 是 |

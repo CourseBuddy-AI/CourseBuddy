@@ -224,6 +224,23 @@ def test_login_failure_page_explains_what_to_do(gapp, monkeypatch):
     assert "重新按一次" in body
 
 
+def test_login_error_page_shows_reason_instead_of_generic_hint(gapp, monkeypatch):
+    # 網域不符時，原因要當主要內容；不能再出現「這份講義不屬於你」這種跟登入無關的預設說明
+    g = FakeGoogle(gapp, monkeypatch)
+    g.claims = {"email": "someone@gmail.com"}
+    c = gapp.test_client()
+    body = callback(c, g.start(c)).get_data(as_text=True)
+    assert "只開放 @mail.ntust.edu.tw 的學校帳號登入" in body
+    assert "這份講義或作答紀錄不屬於你" not in body
+    assert "系統訊息" not in body
+
+
+def test_ordinary_403_still_shows_generic_hint(login):
+    # 一般的 403（沒帶原因）照舊顯示預設說明
+    body = login("alice").get("/admin/users").get_data(as_text=True)
+    assert "這份講義或作答紀錄不屬於你" in body
+
+
 # ---------- 示範登入只在 development ----------
 @pytest.mark.parametrize("env,demo", [("development", True), ("staging", False), ("production", False)])
 def test_demo_login_only_in_development(env, demo):
@@ -273,7 +290,7 @@ def _assert_no_developer_text(body):
 def test_csrf_failure_page_has_no_english(login):
     r = login("alice").post("/logout", data={"csrf": "expired-form"})
     body = r.get_data(as_text=True)
-    assert r.status_code == 400 and "請求格式錯誤" in body
+    assert r.status_code == 400 and "表單過期了" in body
     _assert_no_developer_text(body)
 
 
