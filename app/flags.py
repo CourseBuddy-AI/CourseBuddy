@@ -390,6 +390,14 @@ def metrics_json():
     return jsonify(metrics.summary())
 
 
+@bp.get("/admin/metrics.json")
+@role_required("admin")
+def metrics_overview():
+    """黃金指標、LLM 遙測、SLO 告警狀態與各 flag 分組（docs/slo.md）。"""
+    from . import metrics
+    return jsonify(metrics.overview())
+
+
 # ---------------- 掛上 app ----------------
 CONFIG_DEFAULTS = {
     "FLAGS_FILE": str(DEFAULT_FLAGS_FILE),
