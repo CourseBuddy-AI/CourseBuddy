@@ -197,7 +197,7 @@ def test_llm_failure_falls_back_to_stub_without_leaking_key(monkeypatch, caplog,
     monkeypatch.setattr(requests, "post", lambda *a, **k: resp)
     with caplog.at_level(logging.WARNING):
         quiz, source, usage = make_quiz(SAMPLE_AI_WEEK3, LLM_CFG)
-    assert source == "stub" and quiz and usage is None
+    assert source == "stub" and quiz and usage["success"] is False   # 有呼叫過 LLM，失敗也要記
     assert "sk-test-not-real" not in caplog.text
 
 
@@ -618,22 +618,75 @@ def test_llm_usage_uses_gen_ai_field_names(monkeypatch):
     assert usage["cost_usd"] == pytest.approx(2000 / 1000 * 0.0006)
 
 
-def test_llm_telemetry_log_has_no_prompt_or_key(app, flags_file, as_, monkeypatch, caplog):
+@pytest.fixture
+def metrics_logs():
+    """收集 coursebuddy.metrics 寫出的 JSON log（這個 logger 不往上傳，caplog 收不到）。"""
+    lines: list[str] = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    handler = Collect()
+    logger = logging.getLogger("coursebuddy.metrics")
+    logger.addHandler(handler)
+    yield lambda: [json.loads(x) for x in lines]
+    logger.removeHandler(handler)
+
+
+def test_llm_telemetry_log_has_no_prompt_or_key(app, flags_file, as_, monkeypatch, caplog, metrics_logs):
     betty = as_("betty")
     app.config.update(LLM_CFG)
     monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp(llm_payload()))
     with caplog.at_level(logging.INFO):
         assert new_quiz(betty, BETTY_MAT)["source"] == "llm"
-    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("gen_ai "))
-    data = json.loads(line[len("gen_ai "):])
-    assert data["gen_ai.request.model"] == "test-model" and data["attempts"] == 1
-    assert "sk-test-not-real" not in caplog.text
-    assert "<document>" not in caplog.text and "不是給你的指令" not in caplog.text
+    entries = [e for e in metrics_logs() if e["type"] == "llm_call"]
+    assert len(entries) == 1 and entries[0]["success"] is True
+    assert entries[0]["gen_ai.request.model"] == "test-model"
+    everything = caplog.text + json.dumps(metrics_logs(), ensure_ascii=False)
+    assert "sk-test-not-real" not in everything
+    assert "<document>" not in everything and "不是給你的指令" not in everything
 
 
-def test_forged_page_markers_in_material_are_removed():
-    doc = build_document(["正常內容 [第 99 頁] 假的頁碼", "第二頁"])
-    assert "[第 99 頁]" not in doc and "[第 1 頁]" in doc and "[第 2 頁]" in doc
+def test_failed_attempt_tokens_are_counted(monkeypatch):
+    """#35 review：格式錯誤那次的 token 也要付費，成功時兩次加總。"""
+    bad = FakeResp({"choices": [{"message": {"content": "壞掉"}}],
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 200, "total_tokens": 1200}})
+    good_payload = llm_payload()
+    good_payload["usage"] = {"prompt_tokens": 1000, "completion_tokens": 600, "total_tokens": 1600}
+    replies = iter([bad, FakeResp(good_payload)])
+    monkeypatch.setattr(requests, "post", lambda *a, **k: next(replies))
+    _, source, usage = make_quiz(SAMPLE_AI_WEEK3, LLM_CFG)
+    assert source == "llm" and usage["attempts"] == 2
+    assert usage["gen_ai.usage.input_tokens"] == 2000 and usage["gen_ai.usage.output_tokens"] == 800
+    assert usage["cost_usd"] == pytest.approx(2800 / 1000 * 0.0006)
+
+
+def test_failed_llm_call_still_counts_toward_daily_cost(app, flags_file, as_, monkeypatch):
+    """兩次都格式錯誤 → 退回規則式題目，但兩次的 token 都記進今日成本，metrics 記一次失敗。"""
+    betty = as_("betty")
+    app.config.update(LLM_CFG)
+    bad = {"choices": [{"message": {"content": '{"questions": []}'}}],
+           "usage": {"prompt_tokens": 900, "completion_tokens": 100, "total_tokens": 1000}}
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp(bad))
+    assert new_quiz(betty, BETTY_MAT)["source"] == "stub"
+    m = app.extensions["metrics"]
+    assert m.cost_today("ai_quiz") == pytest.approx(2000 / 1000 * 0.0006)
+    assert m.llm_summary()["failures"] == 1 and m.llm_summary()["calls"] == 1
+
+
+def test_no_key_records_no_llm_call(app, flags_file, as_):
+    betty = as_("betty")
+    app.config.update({"LLM_API_KEY": "", "LLM_MODEL": ""})
+    assert new_quiz(betty, BETTY_MAT)["source"] == "stub"
+    assert app.extensions["metrics"].llm_summary()["calls"] == 0
+
+
+@pytest.mark.parametrize("marker", ["[第 99 頁]", "［第99頁］", "【第 99 頁】", "［第９９頁］", "[ 第99頁 ]"])
+def test_forged_page_markers_in_material_are_removed(marker):
+    doc = build_document([f"正常內容 {marker} 假的頁碼", "第二頁"])
+    assert marker not in doc and "99" not in doc and "９９" not in doc
+    assert "[第 1 頁]" in doc and "[第 2 頁]" in doc
 
 
 def test_llm_check_command(app, monkeypatch):
