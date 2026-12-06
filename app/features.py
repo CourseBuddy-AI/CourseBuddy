@@ -23,7 +23,6 @@ spaced_reminder（H1）
 from __future__ import annotations
 
 import itertools
-import json
 import os
 import time
 from collections import Counter
@@ -181,29 +180,16 @@ def create_quiz(material) -> Quiz:
     questions, source, usage = make_quiz(material.pages, cfg, seed=seed,
                                          n=cfg["QUIZ_QUESTIONS"], budget_left=budget_left)
     fs().quota[key] += 1
-    if usage:
-        metrics.record("llm_call", "ai_quiz", user=g.user,
-                       cost_usd=usage["cost_usd"], latency_ms=usage["latency_ms"])
-        log_llm_usage(usage)
+    if usage:      # 成功或失敗都記：失敗的呼叫一樣花錢（#35 review）
+        metrics.record_llm_call(user=g.user, success=usage["success"],
+                                model=usage["gen_ai.request.model"],
+                                input_tokens=usage["gen_ai.usage.input_tokens"],
+                                output_tokens=usage["gen_ai.usage.output_tokens"],
+                                latency_ms=usage["latency_ms"], cost_usd=usage["cost_usd"])
     quiz = fs().add_quiz(material.id, g.user.id, questions, source, today())
     current_app.logger.info("quiz created uid=%s material=%s quiz=%s source=%s n=%d",
                             g.user.id, material.id, quiz.id, source, len(questions))
     return quiz
-
-
-def log_llm_usage(usage: dict) -> None:
-    """一行 JSON 的 LLM 遙測（欄位依 OpenTelemetry GenAI semantic conventions）。
-
-    只記模型、token、耗時、成本與重試次數；prompt、講義內容與 LLM 的回答都不記（可能含個資）。
-    """
-    current_app.logger.info("gen_ai %s", json.dumps({
-        "gen_ai.operation.name": "chat",
-        **{k: usage.get(k) for k in ("gen_ai.request.model", "gen_ai.response.model",
-                                     "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens")},
-        "latency_ms": usage.get("latency_ms"),
-        "cost_usd": round(usage.get("cost_usd") or 0, 6),
-        "attempts": usage.get("attempts", 1),
-    }, ensure_ascii=False))
 
 
 # ---------------- 作答 ----------------
