@@ -137,13 +137,19 @@ def generate_quiz(pages: list[str] | str, n: int = 5, seed: int = 0) -> list[dic
 class LLMError(RuntimeError):
     """LLM 不能用。kind = request（連線 / HTTP 錯誤，不重試）或 format（輸出不合格，可以重試一次）。"""
 
-    def __init__(self, message: str, kind: str = "request") -> None:
+    def __init__(self, message: str, kind: str = "request", raw_usage: dict | None = None) -> None:
         super().__init__(message)
         self.kind = kind
+        self.raw_usage = raw_usage or {}   # 格式錯誤時 API 仍然回了 token 數，這些 token 一樣要付費
+        self.usage: dict | None = None     # generate_quiz_llm 失敗時填入（所有嘗試加總），給 metrics 記成本
 
 
 def llm_configured(config) -> bool:
     return bool(config.get("LLM_API_KEY") and config.get("LLM_MODEL"))
+
+
+# [第 3 頁]、［第３頁］、【第 3 頁】都算（\d 也會比對全形數字）
+FORGED_PAGE_MARKER = re.compile(r"[\[［【]\s*第\s*\d+\s*頁\s*[\]］】]")
 
 
 def build_document(pages: list[str], limit: int = LLM_MAX_INPUT_CHARS) -> str:
@@ -151,7 +157,7 @@ def build_document(pages: list[str], limit: int = LLM_MAX_INPUT_CHARS) -> str:
     parts, total = [], 0
     for i, text in enumerate(pages, start=1):
         text = re.sub(r"</?\s*document\s*>", " ", text, flags=re.I)
-        text = re.sub(r"\[\s*第\s*\d+\s*頁\s*\]", " ", text)    # 講義不能假冒「[第 N 頁]」改變頁碼
+        text = FORGED_PAGE_MARKER.sub(" ", text)    # 講義不能假冒「[第 N 頁]」改變頁碼（含全形括號）
         chunk = f"[第 {i} 頁]\n{text}\n"
         if total + len(chunk) > limit:
             parts.append(chunk[: max(0, limit - total)])
@@ -225,14 +231,23 @@ def _llm_once(pages: list[str], config, n: int, timeout: float) -> tuple[list[di
         raise LLMError(f"LLM request failed (status={status})", "request") from None
     except ValueError:
         raise LLMError("LLM response is not JSON", "format") from None
+    raw = data.get("usage") if isinstance(data, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
     try:
         content = data["choices"][0]["message"]["content"]
         questions = validate_questions(_parse_json(content), len(pages), n)
     except (KeyError, IndexError, TypeError, ValueError) as e:
-        raise LLMError(f"LLM returned unexpected format: {type(e).__name__}", "format") from None
+        raise LLMError(f"LLM returned unexpected format: {type(e).__name__}", "format", raw) from None
     if len(questions) < min(3, n):
-        raise LLMError(f"LLM returned only {len(questions)} valid questions", "format")
-    return questions, {"usage": data.get("usage") or {}, "response_model": data.get("model")}
+        raise LLMError(f"LLM returned only {len(questions)} valid questions", "format", raw)
+    return questions, {"usage": raw, "response_model": data.get("model")}
+
+
+def _tokens(raw: dict) -> tuple[int, int, int]:
+    """(input, output, total)。OpenAI 用 prompt/completion_tokens，有些相容 API 用 input/output_tokens。"""
+    in_tok = int(raw.get("prompt_tokens") or raw.get("input_tokens") or 0)
+    out_tok = int(raw.get("completion_tokens") or raw.get("output_tokens") or 0)
+    return in_tok, out_tok, int(raw.get("total_tokens") or (in_tok + out_tok))
 
 
 def generate_quiz_llm(pages: list[str], config, n: int = 5) -> tuple[list[dict], dict]:
@@ -242,40 +257,46 @@ def generate_quiz_llm(pages: list[str], config, n: int = 5) -> tuple[list[dict],
     - 輸出格式不對（kind=format）時重試一次，前提是剩下的時間還夠 LLM_RETRY_MIN_SECONDS；
       連線 / HTTP 錯誤（kind=request）不重試，直接退回規則式題目，不讓使用者一直等。
     - 用量依 OpenTelemetry GenAI 的欄位命名，給 metrics 與 log 用：
-      {"gen_ai.request.model", "gen_ai.response.model", "gen_ai.usage.input_tokens",
-       "gen_ai.usage.output_tokens", "latency_ms", "cost_usd", "attempts"}
+      {"success", "gen_ai.request.model", "gen_ai.response.model", "gen_ai.usage.input_tokens",
+       "gen_ai.usage.output_tokens", "latency_ms", "cost_usd", "attempts"}（token 與成本為所有嘗試加總）
+    - 失敗時丟 LLMError，e.usage 帶著同樣格式的用量（success=False）。
     """
     deadline = float(config.get("LLM_TIMEOUT_SECONDS") or LLM_TIMEOUT)
     started = time.monotonic()
     attempts = 0
+    spent = [0, 0, 0]          # 所有嘗試加總的 (input, output, total) token：失敗的那次也要付費
+
+    def usage_dict(success: bool, response_model: str | None = None) -> dict:
+        return {
+            "success": success,
+            "gen_ai.request.model": config["LLM_MODEL"],
+            "gen_ai.response.model": response_model or config["LLM_MODEL"],
+            "gen_ai.usage.input_tokens": spent[0],
+            "gen_ai.usage.output_tokens": spent[1],
+            "latency_ms": round((time.monotonic() - started) * 1000),
+            "cost_usd": spent[2] / 1000 * float(config.get("LLM_USD_PER_1K_TOKENS", 0.0006)),
+            "attempts": attempts,
+        }
+
     while True:
         attempts += 1
         remaining = deadline - (time.monotonic() - started)
         try:
             # 第一次用完整的 timeout（數字不變，方便對照設定）；重試只用剩下的時間
             questions, raw = _llm_once(pages, config, n, deadline if attempts == 1 else remaining)
+            spent = [a + b for a, b in zip(spent, _tokens(raw["usage"]))]
             break
         except LLMError as e:
+            spent = [a + b for a, b in zip(spent, _tokens(e.raw_usage))]
             e.attempts = attempts
             e.latency_ms = round((time.monotonic() - started) * 1000)
             remaining = deadline - (time.monotonic() - started)
             if e.kind == "format" and attempts == 1 and remaining >= LLM_RETRY_MIN_SECONDS:
                 log.info("LLM output invalid (%s), retrying once", e)
                 continue
+            e.usage = usage_dict(False)
             raise
-    u = raw["usage"]
-    in_tok = u.get("prompt_tokens") or u.get("input_tokens") or 0
-    out_tok = u.get("completion_tokens") or u.get("output_tokens") or 0
-    total = u.get("total_tokens") or (in_tok + out_tok)
-    usage = {
-        "gen_ai.request.model": config["LLM_MODEL"],
-        "gen_ai.response.model": raw["response_model"] or config["LLM_MODEL"],
-        "gen_ai.usage.input_tokens": in_tok,
-        "gen_ai.usage.output_tokens": out_tok,
-        "latency_ms": round((time.monotonic() - started) * 1000),
-        "cost_usd": total / 1000 * float(config.get("LLM_USD_PER_1K_TOKENS", 0.0006)),
-        "attempts": attempts,
-    }
+    usage = usage_dict(True, raw["response_model"])
     for q in questions:
         if not q["explanation"]:
             q["explanation"] = demo_explanation(q)
@@ -284,7 +305,11 @@ def generate_quiz_llm(pages: list[str], config, n: int = 5) -> tuple[list[dict],
 
 def make_quiz(pages: list[str], config, seed: int = 0, n: int = 5,
               budget_left: bool = True) -> tuple[list[dict], str, dict | None]:
-    """回傳 (題目, 來源 "llm"/"stub", LLM 用量或 None)。LLM 不能用或失敗時退回規則式題目。"""
+    """回傳 (題目, 來源 "llm"/"stub", LLM 用量或 None)。LLM 不能用或失敗時退回規則式題目。
+
+    用量只要有呼叫過 LLM 就會回傳（usage["success"] 表示成敗）：失敗的呼叫一樣花錢，要記進每日成本。
+    沒有 key 或今天預算用完時沒有呼叫 LLM，用量是 None。
+    """
     if llm_configured(config) and budget_left:
         try:
             questions, usage = generate_quiz_llm(pages, config, n)
@@ -294,4 +319,5 @@ def make_quiz(pages: list[str], config, seed: int = 0, n: int = 5,
             log.warning("falling back to stub quiz: %s (kind=%s model=%s attempts=%s latency_ms=%s)",
                         e, e.kind, config.get("LLM_MODEL"), getattr(e, "attempts", 1),
                         getattr(e, "latency_ms", None))
+            return generate_quiz(pages, n, seed), "stub", e.usage
     return generate_quiz(pages, n, seed), "stub", None
