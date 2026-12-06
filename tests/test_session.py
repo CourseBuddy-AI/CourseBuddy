@@ -13,7 +13,7 @@ def test_cookie_flags(login):
 
 def test_cookie_secure_in_production():
     app = create_app({"APP_ENV": "production", "SECRET_KEY": "x", "GOOGLE_CLIENT_ID": "id",
-                      "GOOGLE_CLIENT_SECRET": "s"})
+                      "GOOGLE_CLIENT_SECRET": "s", "ALLOWED_EMAIL_DOMAIN": "mail.ntust.edu.tw"})
     assert app.config["SESSION_COOKIE_SECURE"] is True
     assert app.config["PERMANENT_SESSION_LIFETIME"] == timedelta(hours=8)
 

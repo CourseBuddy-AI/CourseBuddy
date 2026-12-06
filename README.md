@@ -53,7 +53,7 @@ CourseBuddy 讓修 AI 課的學生上傳講義 PDF，自動產生練習題，並
  
 - Python 3.12、Flask 3.1；資料先放在記憶體
 - 角色：`student`、`beta_tester`、`admin`（RBAC），講義與作答紀錄只有擁有者能讀寫（ABAC）
-- Session：Flask 簽章 cookie；登入目前為示範登入，計畫改用 Google OAuth 2.0 / OIDC
+- 登入：Google OAuth 2.0 / OIDC（Authlib），見下方「Google 登入」；Session 用 Flask 簽章 cookie
 ### 程式結構（開發中）
  
 | 檔案 | 內容 | 負責 |
@@ -94,15 +94,35 @@ admin 登入後也可以看 `/admin/experiment/report.json`（加 `?days=3` 同�
  
 | 變數 | 用途 | 機密 |
 | --- | --- | --- |
-| `APP_ENV` | 執行環境（development） | 否 |
+| `APP_ENV` | 執行環境：`development` 才有示範登入；`staging`、`production` 只能用 Google 登入 | 否 |
 | `SECRET_KEY` | Session 簽章金鑰 | 是 |
-| `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | Google OIDC 登入（計畫中） | Secret 是 |
-| `ALLOWED_EMAIL_DOMAIN` | 允許登入的 email 網域 | 否 |
+| `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | Google OIDC 登入；沒設定時不會出現 Google 登入按鈕 | Secret 是 |
+| `ALLOWED_EMAIL_DOMAIN` | 只允許這個網域登入（例：`mail.ntust.edu.tw`），其他網域回 403；production 必填，不限網域要明確填 `*` | 否 |
 | `ADMIN_EMAILS` | 第一次用 Google 登入時設為 admin 的 email（逗號分隔） | 否 |
 | `BETA_TESTER_EMAILS` | 第一次用 Google 登入時設為 beta_tester 的 email（逗號分隔） | 否 |
 | `LLM_API_KEY` | AI 解析用的 LLM 金鑰；沒有時用示範文字 | 是 |
 | `LLM_MODEL` | LLM 模型名稱 | 否 |
  
+### Google 登入
+
+1. Google Cloud Console → APIs & Services → Credentials → **Create OAuth client ID**（Web application）
+2. Authorized redirect URI 填 `http://localhost:5000/auth/callback`（部署後再加正式網址）
+3. 把 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ALLOWED_EMAIL_DOMAIN` 寫進 `.env`，重新啟動
+4. 登入頁按「使用學校 Google 帳號登入」
+
+| 路由 | 用途 |
+| --- | --- |
+| `GET /login/google` | 導向 Google（帶 `state`、`nonce`） |
+| `GET /auth/callback` | Google 回傳；Authlib 驗 `state`、`nonce`、id_token 簽章／iss／aud／exp |
+| `POST /logout` | 登出（要帶 CSRF token），清除整個 session |
+
+- 第一次登入依 `ADMIN_EMAILS`、`BETA_TESTER_EMAILS` 指派角色，其他人是 student；之後改角色用 `/admin/users`
+- `email_verified` 不是 `true`、網域不符：403，錯誤頁顯示原因；`state` 不符、按取消、token 無效：401
+- 登入成功會換新 session（防 session fixation）
+- production 缺 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ALLOWED_EMAIL_DOMAIN` 任一個就拒絕啟動
+- production 信任一層 HTTPS 反向代理（ProxyFix），`redirect_uri` 會是 `https://正式網址/auth/callback`
+- 錯誤頁只顯示 `abort_user()` 給的中文說明；一般 `abort(400, "...")` 的說明是給開發者看的，不會顯示
+
 ## 安全設計（DevSecOps）
  
 - **密鑰管理**：機密只放 GitHub Environment `ci` 的 Secrets，CI 以 `${{ secrets.XXX }}` 注入成環境變數；非機密設定放 Variables。`.env` 列在 `.gitignore`，repo 只放 `.env.example`。

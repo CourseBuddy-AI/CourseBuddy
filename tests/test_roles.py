@@ -153,7 +153,7 @@ def google_login(app, monkeypatch, sub, email):
     monkeypatch.setattr(app.extensions["oauth"].google, "authorize_access_token",
                         lambda: {"userinfo": info})
     c = app.test_client()
-    assert c.get("/auth/google/callback").status_code == 302
+    assert c.get("/auth/callback").status_code == 302
     with c.session_transaction() as s:
         uid = s["uid"]
     return c, app.extensions["store"].users[uid]

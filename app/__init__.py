@@ -16,6 +16,7 @@ import secrets
 from datetime import timedelta
 
 from flask import Flask, jsonify, render_template, request
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .auth import csrf_protect, csrf_token, load_user
 from .store import Store
@@ -48,7 +49,8 @@ def create_app(config: dict | None = None) -> Flask:
     prod = app.config["APP_ENV"] == "production"
     if prod:
         app.config["SESSION_COOKIE_SECURE"] = True   # 正式環境 cookie 只走 HTTPS
-    app.config["DEMO_LOGIN"] = not prod
+    # 示範登入（選帳號就登入）只在開發環境開放；staging、production 一律走 Google OIDC
+    app.config["DEMO_LOGIN"] = app.config["APP_ENV"] == "development"
     app.config["GOOGLE_ENABLED"] = bool(app.config.get("GOOGLE_CLIENT_ID"))
 
     # 密鑰只從環境變數（本機 .env、CI 由 GitHub Secrets 注入）來；正式環境沒設定就拒絕啟動
@@ -56,8 +58,19 @@ def create_app(config: dict | None = None) -> Flask:
         if app.config["APP_ENV"] == "production":
             raise RuntimeError("SECRET_KEY must be set in production")
         app.config["SECRET_KEY"] = secrets.token_hex(32)  # 開發用：每次重啟都不同
-    if app.config["APP_ENV"] == "production" and not app.config["GOOGLE_ENABLED"]:
-        raise RuntimeError("GOOGLE_CLIENT_ID must be set in production (demo login is disabled)")
+    if prod:
+        # 正式環境只能用 Google 登入：設定漏了就拒絕啟動，部署（#38 smoke job）當下就會發現，不要等到有人登入才失敗
+        if not app.config["GOOGLE_ENABLED"]:
+            raise RuntimeError("GOOGLE_CLIENT_ID must be set in production (demo login is disabled)")
+        if not app.config.get("GOOGLE_CLIENT_SECRET"):
+            raise RuntimeError("GOOGLE_CLIENT_SECRET must be set in production")
+        # fail closed：沒設網域就拒絕啟動，避免漏設時對所有 Google 帳號開放；真的不限網域要明確設 "*"
+        if not (app.config.get("ALLOWED_EMAIL_DOMAIN") or "").strip():
+            raise RuntimeError('ALLOWED_EMAIL_DOMAIN must be set in production (use "*" to allow any domain)')
+        # Render / Fly 等平台由 HTTPS 反向代理轉給 app，Flask 收到的是 http；
+        # 信任一層代理的 X-Forwarded-Proto／Host，Google 的 redirect_uri 才會是 https://正式網址/auth/callback
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+        app.config["PREFERRED_URL_SCHEME"] = "https"
 
     logging.basicConfig(level=logging.INFO)
     app.extensions["store"] = Store()
@@ -98,7 +111,9 @@ def _register_error_handlers(app: Flask) -> None:
         code = getattr(e, "code", 500)
         if request.path.startswith("/api/"):
             return jsonify(error=e.name if hasattr(e, "name") else "error", status=code), code
-        return render_template("error.html", code=code, message=messages.get(code, "發生錯誤")), code
+        # 只顯示用 abort_user() 主動標記的訊息；一般 abort 帶的是給開發者看的說明（英文、內部例外），不給使用者看
+        message = getattr(e, "user_message", None) or messages.get(code, "發生錯誤")
+        return render_template("error.html", code=code, message=message), code
 
     for code in messages:
         app.register_error_handler(code, handle)

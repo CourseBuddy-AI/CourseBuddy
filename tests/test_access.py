@@ -146,7 +146,7 @@ def test_post_with_wrong_csrf_is_400(login):
 # ---------- 示範登入只在開發環境 ----------
 def test_demo_login_disabled_in_production():
     app = create_app({"APP_ENV": "production", "SECRET_KEY": "x", "GOOGLE_CLIENT_ID": "id",
-                      "GOOGLE_CLIENT_SECRET": "s", "CSRF_DISABLED": True})
+                      "GOOGLE_CLIENT_SECRET": "s", "ALLOWED_EMAIL_DOMAIN": "mail.ntust.edu.tw", "CSRF_DISABLED": True})
     assert app.test_client().post("/login", data={"uid": "admin"}).status_code == 404
 
 
