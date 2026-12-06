@@ -112,8 +112,9 @@ def _register_error_handlers(app: Flask) -> None:
         if request.path.startswith("/api/"):
             return jsonify(error=e.name if hasattr(e, "name") else "error", status=code), code
         # 只顯示用 abort_user() 主動標記的訊息；一般 abort 帶的是給開發者看的說明（英文、內部例外），不給使用者看
-        message = getattr(e, "user_message", None) or messages.get(code, "發生錯誤")
-        return render_template("error.html", code=code, message=message), code
+        detail = getattr(e, "user_message", None)
+        message = detail or messages.get(code, "發生錯誤")
+        return render_template("error.html", code=code, message=message, detail=detail), code
 
     for code in messages:
         app.register_error_handler(code, handle)

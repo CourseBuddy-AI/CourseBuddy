@@ -6,7 +6,7 @@
 1. Google Cloud Console → APIs & Services → Credentials → Create OAuth client ID（Web application）
 2. Authorized redirect URI：http://localhost:5000/auth/callback（部署後再加正式網址）
 3. GOOGLE_CLIENT_ID 放 .env 或 GitHub Variables；GOOGLE_CLIENT_SECRET 放 .env 或 GitHub Secrets，不要 commit
-4. ALLOWED_EMAIL_DOMAIN 設成學校信箱網域（例如 mail.ntust.edu.tw），只允許校內帳號
+4. ALLOWED_EMAIL_DOMAIN 設成學校的 Google 網域（台科是 gapps.ntust.edu.tw），只允許校內帳號
 
 安全重點：
 - Authlib 的 authorize_access_token() 會檢查 state（防 CSRF）、nonce（防重放），並用 Google 公鑰驗 id_token 簽章、iss、aud、exp
