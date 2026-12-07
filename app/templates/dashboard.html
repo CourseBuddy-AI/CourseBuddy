@@ -13,10 +13,16 @@
         <a href="{{ url_for('main.material', mid=m.id) }}">{{ m.title }}</a>
         <span class="tag gray">{{ m.pages|length }} 頁</span>
       </li>
-    {% else %}
-      <li class="muted">還沒有講義，先上傳一份吧。</li>
-    {% endfor %}
+      {% endfor %}
     </ul>
+    {% if not materials %}
+    {# 空白狀態（#34）：第一次登入一定會看到，告訴使用者第一步做什麼 #}
+    <div class="empty">
+      <span class="empty-icon" aria-hidden="true">PDF</span>
+      <p class="empty-title">還沒有講義</p>
+      <p class="muted small">從右邊（手機在下方）上傳一份有文字的講義 PDF，就能用它出練習題。</p>
+    </div>
+    {% endif %}
   </section>
   <section class="card">
     <h2>上傳講義</h2>

@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}實驗結果{% endblock %}
+{% block content %}
+{# admin 實驗結果頁（#34，Designer：張；判定邏輯：Juinn analysis.py）。
+   資料就是 /admin/experiment/report.json，這頁只負責讓人一眼看懂：
+   顏色 = 結論（綠：成立、紅：不成立、橘：護欄沒過、灰：樣本不足），數字一律附門檻，避免只看顏色。 #}
+{% macro pct(x) %}{{ "—" if x is none else "%.1f%%"|format(x * 100) }}{% endmacro %}
+{% macro num(g, x) -%}
+  {%- if x is none -%}—
+  {%- elif "率" in g.name or "比例" in g.name -%}{{ pct(x) }}
+  {%- elif "USD" in g.name -%}${{ "%.4f"|format(x) }}
+  {%- elif "ms" in g.name -%}{{ x|round|int }} ms
+  {%- else -%}{{ x }}{%- endif -%}
+{%- endmacro %}
+
+<section class="card">
+  <div class="exp-head">
+    <div>
+      <h1>實驗結果</h1>
+      <p class="muted small">ON 組＝被分到實驗組的 beta_tester，OFF 組＝沒被分到的 beta_tester；student、admin 不算在內。</p>
+    </div>
+    <div class="seg" role="group" aria-label="H1 回訪天數">
+      <a class="seg-btn {{ 'on' if days == 3 }}" href="{{ url_for('analysis.admin_experiment', days=3) }}" {{ 'aria-current=page' if days == 3 }}>3 天（先行指標）</a>
+      <a class="seg-btn {{ 'on' if days == 7 }}" href="{{ url_for('analysis.admin_experiment', days=7) }}" {{ 'aria-current=page' if days == 7 }}>7 天</a>
+    </div>
+  </div>
+  <ul class="legend">
+    <li><span class="dot v-supported"></span>假設成立</li>
+    <li><span class="dot v-not_supported"></span>假設不成立</li>
+    <li><span class="dot v-guardrail_failed"></span>護欄沒過，不採用</li>
+    <li><span class="dot v-insufficient_data"></span>樣本不足，先不下結論</li>
+  </ul>
+</section>
+
+<div class="exp-grid">
+{% for key, title, metric in (
+     ("h1_spaced_reminder", "H1　錯題複習提醒", r.h1_spaced_reminder.window_days ~ " 天內回來重做錯題的人"),
+     ("h2_ai_quiz", "H2　AI 解析＋講義頁碼", "答錯後重做、第二次答對的比例")) %}
+  {% set h = r[key] %}
+  {% set s = h.success %}
+  <section class="card exp v-{{ h.verdict }}" data-verdict="{{ h.verdict }}">
+    <div class="exp-title">
+      <h2>{{ title }}</h2>
+      <span class="verdict-chip">{{ h.verdict_zh }}</span>
+    </div>
+    <p class="muted small">flag：<code>{{ key.split("_", 1)[1] }}</code></p>
+
+    <h3>樣本數 <span class="muted small">（{{ h.sample.unit }}，每組至少 {{ h.min_sample }}）</span></h3>
+    {% for grp in ("on", "off") %}
+    {% set n = h.sample[grp] %}
+    <div class="bar-row">
+      <span class="bar-label">{{ "ON 組" if grp == "on" else "OFF 組" }}</span>
+      <span class="bar">{# CSP 不允許 inline style，寬度用 w-0～w-100（10% 一格）的 class #}
+      <span class="bar-fill w-{{ ([n / h.min_sample, 1]|min * 10)|round(0, 'floor')|int * 10 }} {{ 'short' if n < h.min_sample }}"></span></span>
+      <span class="bar-num {{ 'warn' if n < h.min_sample }}">{{ n }}{% if n < h.min_sample %}／還差 {{ h.min_sample - n }}{% endif %}</span>
+    </div>
+    {% endfor %}
+
+    <h3>成功指標 <span class="muted small">（{{ metric }}）</span></h3>
+    <div class="compare">
+      <div><span class="muted small">ON 組</span><strong>{{ pct(s.on_rate) }}</strong></div>
+      <div><span class="muted small">OFF 組</span><strong>{{ pct(s.off_rate) }}</strong></div>
+      <div><span class="muted small">相對提升（門檻 {{ pct(s.min_lift) }}）</span>
+        {% if s.passed %}<strong class="pass">{{ pct(s.lift) if s.lift is not none else "OFF 組為 0" }} ✓</strong>
+        {% elif s.lift is none %}<strong class="muted">—</strong>{# 還算不出來（缺資料），不標紅色 ✗ #}
+        {% else %}<strong class="fail">{{ pct(s.lift) }} ✗</strong>{% endif %}</div>
+    </div>
+
+    <h3>護欄 <span class="muted small">（不能變差）</span></h3>
+    <ul class="guards">
+      {% for g in h.guardrails %}
+      <li class="{{ 'pass' if g.passed else 'fail' }}">
+        <span class="g-icon" aria-hidden="true">{{ "✓" if g.passed else "✗" }}</span>
+        <span class="g-name">{{ g.name }}</span>
+        <span class="g-val">{{ num(g, g.value) }} <span class="muted">／上限 {{ num(g, g.limit) }}</span></span>
+        <span class="sr-only">{{ "通過" if g.passed else "沒通過" }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endfor %}
+</div>
+<p class="muted small">原始資料：<a href="{{ url_for('analysis.admin_report', days=days) }}">report.json</a>　·　判定門檻見 docs/design/experiment.md　·　終端機：<code>flask --app run experiment-report{{ " --days 3" if days == 3 }}</code></p>
+{% endblock %}

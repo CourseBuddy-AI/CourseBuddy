@@ -4,14 +4,22 @@
    有 detail 就用它取代預設說明，因為預設說明是給一般情況寫的，放在一起會互相矛盾。 #}
 {% from "_errors.html" import HTTP_ERRORS with context %}
 {% set e = HTTP_ERRORS.get(code) or HTTP_ERRORS[500] %}
-{% block title %}{{ e.title }}{% endblock %}
+{# Google 登入失敗（/auth/callback）用登入專用的標題，不要出現「請先登入」這種跟情況對不上的話 #}
+{% set login_error = request.path.startswith("/auth/") or request.path.startswith("/login") %}
+{% set title = {401: "Google 登入沒有完成", 403: "這個帳號不能登入"}.get(code, e.title) if login_error else e.title %}
+{% block title %}{{ title }}{% endblock %}
 {% block content %}
-<section class="card narrow error-page">
+<section class="card narrow error-page err-{{ code }}">
   <p class="errcode">錯誤代碼 {{ code }}</p>
-  <h1>{{ e.title }}</h1>
+  <h1>{{ title }}</h1>
   <p>{{ detail or e.hint }}</p>
+  {% if login_error and code == 403 %}
+  <p class="muted small">換帳號的方法：回登入頁再按一次 Google 登入，在 Google 視窗選「使用其他帳戶」。</p>
+  {% endif %}
   <div class="actions">
-    {% if code == 401 or not g.user %}
+    {% if login_error %}
+    <a class="btn primary" href="{{ url_for('main.login') }}">回登入頁</a>
+    {% elif code == 401 or not g.user %}
     <a class="btn primary" href="{{ url_for('main.login') }}">登入</a>
     {% else %}
     <a class="btn primary" href="{{ url_for('main.dashboard') }}">回到我的講義</a>

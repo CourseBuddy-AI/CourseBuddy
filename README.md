@@ -108,7 +108,7 @@ admin 登入後也可以看 `/admin/experiment/report.json`（加 `?days=3` 同�
 1. Google Cloud Console → APIs & Services → Credentials → **Create OAuth client ID**（Web application）
 2. Authorized redirect URI 填 `http://localhost:5000/auth/callback`（部署後再加正式網址）
 3. 把 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ALLOWED_EMAIL_DOMAIN` 寫進 `.env`，重新啟動
-4. 登入頁按「使用學校 Google 帳號登入」
+4. 登入頁按「使用 Google 帳戶登入」
 
 | 路由 | 用途 |
 | --- | --- |

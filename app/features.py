@@ -112,6 +112,7 @@ class FeatureStore:
         self.reminders_off: set[str] = set()       # 自己按了「關閉提醒」的使用者
         self.inbox: dict[str, list[dict]] = {}     # 已送出的站內提醒（之後可以改成 Email）
         self.quota: Counter = Counter()            # (user_id, date) -> 今天出題次數
+        self.feedback: dict[tuple[str, int, int], dict] = {}   # (user_id, quiz_id, qi) -> {"vote": up/down, "reported": bool}（#34）
 
     def add_quiz(self, material_id, owner_id, questions, source, on) -> Quiz:
         q = Quiz(next(self._ids), material_id, owner_id, questions, source, on)
@@ -341,10 +342,11 @@ def new_quiz(mid: int):
     try:
         quiz = create_quiz(m)
     except QuotaExceeded:
-        flash(f"今天的出題次數已達上限（{current_app.config['QUIZ_DAILY_LIMIT']} 次），明天再來")
+        flash(f"今天的出題次數已達上限（{current_app.config['QUIZ_DAILY_LIMIT']} 次），明天就能再出題；"
+              "已經出好的題目和錯題本還是可以用。", "error")
         return redirect(url_for("main.material", mid=mid))
     if not quiz.questions:
-        flash("這份講義抓不到可以出題的內容，換一份試試")
+        flash("這份講義抓不到可以出題的內容，換一份有文字的講義試試", "error")
         return redirect(url_for("main.material", mid=mid))
     return redirect(url_for("features.quiz_page", qid=quiz.id))
 
@@ -368,7 +370,7 @@ def answer_page(qid: int, qi: int):
     show_expl = not result["correct"] and enabled_for("ai_quiz", g.user)
     return render_template("features/result.html", quiz=quiz, qi=qi, q=quiz.questions[qi],
                            result=result, expl=explanation_for(quiz, qi) if show_expl else None,
-                           card=reminder_card())
+                           fb=fs().feedback.get((g.user.id, qid, qi), {}), card=reminder_card())
 
 
 @bp.post("/quizzes/<int:qid>/q/<int:qi>/report")
@@ -378,6 +380,41 @@ def report_page(qid: int, qi: int):
     get_question_or_abort(quiz, qi)
     metrics.record("explanation_reported", "ai_quiz", user=g.user)
     flash("已回報這則解析，謝謝！")
+    return redirect(url_for("features.quiz_page", qid=qid, q=qi))
+
+
+# AI 解析下方的回饋（#34，畫面：張；事件名稱：賴 #32）。
+# 👍／👎 每題只能選一次；「回報解析錯誤」也只能送一次，可以和 👎 一起送。
+# 回報同時記 explanation_reported，H2 護欄（回報率）才算得到。
+FEEDBACK_EVENTS = {"up": ("ai_feedback_up",), "down": ("ai_feedback_down",),
+                   "report": ("ai_report_error", "explanation_reported")}
+
+
+def give_feedback(quiz: Quiz, qi: int, kind: str) -> tuple[bool, dict]:
+    """記一次回饋。回傳 (這次有沒有記到, 這題目前的回饋狀態)；重複送出不會再記。"""
+    if kind not in FEEDBACK_EVENTS:
+        abort(400, "kind must be up, down or report")
+    get_question_or_abort(quiz, qi)
+    if not has_answered(g.user.id, quiz.id, qi):
+        abort(409, "answer the question first")
+    state = fs().feedback.setdefault((g.user.id, quiz.id, qi), {"vote": None, "reported": False})
+    if (kind == "report" and state["reported"]) or (kind != "report" and state["vote"]):
+        return False, state
+    if kind == "report":
+        state["reported"] = True
+    else:
+        state["vote"] = kind
+    for event in FEEDBACK_EVENTS[kind]:
+        metrics.record(event, "ai_quiz", user=g.user)
+    return True, state
+
+
+@bp.post("/quizzes/<int:qid>/q/<int:qi>/feedback")
+@feature_required("ai_quiz")
+def feedback_page(qid: int, qi: int):
+    """表單送出（沒有 JS 時）：記錄後回到那一題；有 JS 時 feedback.js 改打 /api 那支，不換頁。"""
+    recorded, _ = give_feedback(get_quiz_or_abort(qid), qi, request.form.get("kind", ""))
+    flash("已收到回饋，謝謝！" if recorded else "這題已經回饋過了")
     return redirect(url_for("features.quiz_page", qid=qid, q=qi))
 
 
@@ -474,6 +511,14 @@ def api_report(qid: int, qi: int):
     get_question_or_abort(quiz, qi)
     metrics.record("explanation_reported", "ai_quiz", user=g.user)
     return jsonify(ok=True)
+
+
+@bp.post("/api/quizzes/<int:qid>/q/<int:qi>/feedback")
+@feature_required("ai_quiz")
+def api_feedback(qid: int, qi: int):
+    body = request.get_json(silent=True) or {}
+    recorded, state = give_feedback(get_quiz_or_abort(qid), qi, str(body.get("kind", "")))
+    return jsonify(ok=True, recorded=recorded, vote=state["vote"], reported=state["reported"])
 
 
 @bp.get("/api/wrong")

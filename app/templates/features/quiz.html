@@ -12,7 +12,8 @@
   <p class="muted small">共 {{ quiz.questions|length }} 題，一題一題送出，送出後馬上知道對錯。
     {% if items|length < quiz.questions|length %}<a href="{{ url_for('features.quiz_page', qid=quiz.id) }}">看全部題目</a>{% endif %}</p>
   {% for i, q in items %}
-  <form method="post" action="{{ url_for('features.answer_page', qid=quiz.id, qi=i) }}" class="question" id="q-{{ i }}">
+  <form method="post" action="{{ url_for('features.answer_page', qid=quiz.id, qi=i) }}" class="question" id="q-{{ i }}"
+        data-busy="{{ '批改中，答錯會附上 AI 解析…' if flag_on('ai_quiz') else '批改中…' }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <p class="qtext"><span class="qno">第 {{ i + 1 }} 題</span>{{ q.question }}</p>
     <fieldset class="options">

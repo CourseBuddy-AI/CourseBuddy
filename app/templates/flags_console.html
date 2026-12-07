@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Flag 控制台{% endblock %}
-{% block admin_nav %}<a href="{{ url_for('flags.console') }}">Flag 控制台</a>{% endblock %}
+{# 導覽列的「Flag 控制台」已經放進 base.html（#34），這裡不再重複加 #}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='flags.css') }}">
 <section class="card">
