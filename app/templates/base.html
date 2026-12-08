@@ -28,6 +28,21 @@
   </nav>
   {% endif %}
 </header>
+{# 示範用模擬日期（features.py admin_demo_clock）：模擬中所有人都看得到橫幅；admin 另外有切換按鈕 #}
+{% set clock = demo_clock() if demo_clock is defined else none %}
+{% if clock and (clock.simulated or (g.user and g.user.role == 'admin')) %}
+<div class="demo-clock{{ ' on' if clock.simulated }}" role="status">
+  {% if clock.simulated %}示範模式：系統日期模擬為 <strong>{{ clock.today.isoformat() }}</strong>（實際 {{ clock.real.isoformat() }}）
+  {% else %}模擬日期（只在非正式環境）{% endif %}
+  {% if g.user and g.user.role == 'admin' %}
+  <form method="post" action="{{ url_for('features.admin_demo_clock') }}" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {% for d in clock.steps %}<button class="btn small" name="action" value="{{ d }}">+{{ d }} 天</button>{% endfor %}
+    {% if clock.simulated %}<button class="btn small" name="action" value="reset">回到今天</button>{% endif %}
+  </form>
+  {% endif %}
+</div>
+{% endif %}
 <main>
   {# 上傳失敗（類別 upload_error:<代碼>）由 upload_form.html 顯示在上傳卡片裡，這裡跳過，避免出現兩次 #}
   {% with msgs = get_flashed_messages(with_categories=true) %}
