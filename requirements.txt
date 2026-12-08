@@ -4,3 +4,4 @@ Authlib==1.9.10
 requests==2.34.2
 pypdf==7.2.0
 python-dotenv==1.2.4
+tzdata==2026.6  # Windows 的 Python 沒有內建時區資料，upload.py 的 ZoneInfo("Asia/Taipei") 需要它
