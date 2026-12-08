@@ -55,6 +55,9 @@ def review_schedule(start: date) -> list[date]:
 # 干擾選項只從同一份講義抓（#69）：以前抓不夠時會用一組寫死的 AI 課名詞補，
 # 結果作業系統的題目出現「激活函數」，不懂內容也刪得掉。抓不夠就不出那一題。
 _EN_TERM = re.compile(r"[A-Za-z][A-Za-z-]{2,}")
+# 括號裡的英文詞組（輪流排程（Round Robin）、競爭條件（race condition））整組當一個詞，
+# 不然會只挖掉一半，出現「Round _____」答案 Robin 這種題（#69 後續）
+_EN_PHRASE_IN_PAREN = re.compile(r"[（(]\s*([A-Za-z][A-Za-z'’\-]*(?:\s+[A-Za-z][A-Za-z'’\-]*){1,4})\s*[）)]")
 _CJK = r"[一-鿿]"
 _CJK_BEFORE_PAREN = re.compile(rf"({_CJK}{{2,6}})[（(]")
 _CJK_QUOTED = re.compile(rf"[「『]({_CJK}{{2,8}})[」』]")
@@ -70,12 +73,19 @@ def extract_terms(text: str) -> list[str]:
     found: list[str] = []
     for pat in (_CJK_BEFORE_PAREN, _CJK_QUOTED, _LIST_ITEM, _CJK_LEARNING):
         found += pat.findall(text)
-    found += [w for w in _EN_TERM.findall(text) if len(w) >= 4 or w.isupper()]
+    phrases = [p.strip() for p in _EN_PHRASE_IN_PAREN.findall(text)]
+    in_phrase = {w.lower() for p in phrases for w in re.findall(r"[A-Za-z][A-Za-z-]*", p)}
+    found += phrases
+    # 詞組裡的單字不再單獨當詞（避免 Banker、Robin 變成選項或答案）
+    found += [w for w in _EN_TERM.findall(text)
+              if (len(w) >= 4 or w.isupper()) and w.lower() not in in_phrase]
     seen: dict[str, str] = {}
     for t in found:
         t = t.strip()
         if re.match(_CJK, t):
             t = _VERB_PREFIX.sub("", t)
+        if " " not in t and t.lower() in in_phrase:
+            continue                       # 英文詞組的一部分（Robin、condition），不單獨出現
         if len(t) >= 2 and t not in _STOP:
             seen.setdefault(t.lower(), t)
     return list(seen.values())
@@ -132,6 +142,16 @@ def clean_pages(pages: list[str]) -> list[str]:
     return out
 
 
+def _splits_phrase(sentence: str, term: str) -> bool:
+    """英文答案前後緊接著英文單字（Round _____、_____ algorithm）→ 只挖掉詞組的一半，不出。"""
+    if not _is_en(term):
+        return False
+    i = sentence.find(term)
+    before, after = sentence[:i], sentence[i + len(term):]
+    return bool(re.search(r"[A-Za-z][A-Za-z'’\-]*\s+$", before) or re.match(r"^\s+[A-Za-z]", after)
+                or re.search(r"[A-Za-z]$", before) or re.match(r"^[A-Za-z]", after))
+
+
 def _is_en(t: str) -> bool:
     return bool(re.match(r"[A-Za-z]", t))
 
@@ -170,7 +190,9 @@ def generate_quiz(pages: list[str] | str, n: int = 5, seed: int = 0) -> list[dic
             cands = [t for t in terms if t in s and t.lower() not in used_answers]
             if not cands:
                 continue
-            answer = max(cands, key=len)
+            answer = next((t for t in sorted(cands, key=len, reverse=True) if not _splits_phrase(s, t)), None)
+            if answer is None:
+                continue
             question = s.replace(answer, "_____", 1)
             left = re.sub(r"[\s_，。、：:；;,.!?！？（）()「」]", "", question)
             if len(left) < MIN_LEFT_CHARS:
