@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -780,3 +781,12 @@ def test_llm_question_with_outside_distractor_is_dropped():
 def test_llm_prompt_asks_for_same_type_distractors_from_document():
     from app.quiz_engine import SYSTEM_PROMPT
     assert "這份講義裡出現過的詞" in SYSTEM_PROMPT and "頁首" in SYSTEM_PROMPT
+
+
+def test_stub_keeps_english_phrases_whole():
+    # 「輪流排程（Round _____）」答案 Robin 這種只挖一半的題不能出現
+    for q in generate_quiz(OS_PAGES + [
+            "輪流排程（Round Robin）讓每個行程輪流使用固定的時間片段。\n競爭條件（race condition）發生在多個行程同時存取共享資料時。"], n=10):
+        assert not re.search(r"[A-Za-z]\s*_____|_____\s*[A-Za-z]", q["question"]), q["question"]
+        assert not {"Robin", "Round", "race", "condition", "Banker's", "algorithm"} & set(q["options"])
+    assert {"Round Robin", "race condition"} <= set(extract_terms("輪流排程（Round Robin）、競爭條件（race condition）。"))
