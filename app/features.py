@@ -555,6 +555,39 @@ def admin_experiment():
     return jsonify(experiment_stats())
 
 
+# ---------------- Admin：示範用的模擬日期（只限非 production） ----------------
+# 錯題提醒要到第 1、3、7 天才會出現，demo 現場和錄影都等不了；資料又只存在記憶體，
+# 不能改設定重開。所以讓 admin 在執行中把「今天」往後撥，所有頁面頂端會顯示模擬日期，
+# 避免看的人以為是真的日期。production 一律 404，正式環境的日期不能被改。
+DEMO_CLOCK_STEPS = (1, 3, 7)
+
+
+def demo_clock_enabled() -> bool:
+    return current_app.config.get("APP_ENV") != "production"
+
+
+@bp.post("/admin/demo-clock")
+@role_required("admin")
+def admin_demo_clock():
+    if not demo_clock_enabled():
+        abort(404)
+    action = request.form.get("action", "")
+    if action == "reset":
+        current_app.config["FEATURES_TODAY"] = None
+        flash("已回到真實日期")
+    else:
+        try:
+            days = int(action)
+        except ValueError:
+            abort(400)
+        if days not in DEMO_CLOCK_STEPS:
+            abort(400)
+        current_app.config["FEATURES_TODAY"] = today() + timedelta(days=days)
+        flash(f"模擬日期往後 {days} 天：{today().isoformat()}")
+    current_app.logger.warning("demo clock set to %s by %s", current_app.config["FEATURES_TODAY"], g.user.id)
+    return redirect(request.referrer if _same_site(request.referrer) else url_for("main.dashboard"))
+
+
 # ---------------- 掛上 app ----------------
 def init_app(app) -> None:
     for k in ENV_KEYS:
@@ -571,6 +604,9 @@ def init_app(app) -> None:
         quizzes_for=lambda m: fs().quizzes_of(g.user.id, m.id) if g.get("user") else [],
         reminder_card=reminder_card,
         review_offsets=REVIEW_OFFSETS,
+        demo_clock=lambda: ({"today": today(), "real": date.today(), "steps": DEMO_CLOCK_STEPS,
+                             "simulated": bool(current_app.config.get("FEATURES_TODAY"))}
+                            if demo_clock_enabled() else None),
     )
 
     @app.cli.command("llm-check")
