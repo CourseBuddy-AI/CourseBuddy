@@ -6,6 +6,7 @@ DevSecOps 課程期末專案（Assignment 10：Hypothesis-Driven Development + F
  
 - 目前專案進度 board：[CourseBuddy-AI Projects](https://github.com/orgs/CourseBuddy-AI/projects/1)
 - 詳細分工與進度：[docs/期末專案分工.md](docs/期末專案分工.md)（本週 A11：PR 與 Review 分工、審查順序都在這份文件最上面）
+- 設計、維運、安全文件：見下方「[文件](#文件)」
 ## 專案目標
  
 CourseBuddy 讓修 AI 課的學生上傳講義 PDF，自動產生練習題，並依遺忘曲線提醒回來複習錯題。
@@ -59,13 +60,16 @@ CourseBuddy 讓修 AI 課的學生上傳講義 PDF，自動產生練習題，並
 | 檔案 | 內容 | 負責 |
 | --- | --- | --- |
 | `app/__init__.py`、`run.py`、`store.py` | App 骨架、示範帳號與講義 | 陳儀珊 |
-| `auth.py` | 登入、session、`g.user`、`login_required`、`role_required`、`can_view_material`、CSRF | 陳儀珊 |
-| `flags.json`、`flags.py`、`metrics.py` | `is_on`、`feature_required`、事件紀錄、Admin flag 控制台 | 賴 |
-| `features.py` | 作答與對錯紀錄、AI 解析＋頁碼、第 1/3/7 天提醒 | Juinn |
+| `auth.py`、`google_auth.py` | 登入、session、`g.user`、`login_required`、`role_required`、`can_view_material`、CSRF | 陳儀珊 |
+| `flags.json`、`flags.py` | `is_on`、`feature_required`、Admin flag 控制台 | 賴 |
+| `metrics.py` | 事件紀錄、structured log、黃金指標與 SLO burn rate 告警、LLM 用量與成本（`record_llm_call`） | 賴 |
+| `features.py` | 作答與對錯紀錄、AI 解析＋頁碼、第 1/3/7 天提醒、每日出題上限、`llm-check`／`send-reminders` 指令 | Juinn |
+| `quiz_engine.py` | LLM 出題：格式錯誤重試一次、輸出驗證、防 prompt injection 與假頁碼、失敗退回規則式題目 | Juinn |
 | `analysis.py` | H1/H2 實驗結果判定（對照門檻與護欄）、`/admin/experiment/report.json`、`experiment-report` 指令 | Juinn |
-| 上傳路由 | PDF 上傳檢查 | 林 |
-| `templates/`、`style.css` | 畫面與兩個功能的 ON/OFF 區塊 | 陳儀珊、張 |
-| `tests/` | pytest（權限、上傳、flags、TC1–TC7） | 各負責人 |
+| `upload.py` | PDF 上傳檢查、每人每日上傳次數上限 | 林 |
+| `templates/`、`static/` | 畫面與兩個功能的 ON/OFF 區塊 | 陳儀珊、張 |
+| `routes.py` | 頁面路由、`/admin/users`、`/healthz` | 陳儀珊 |
+| `tests/` | pytest（權限、上傳、flags、kill switch、LLM、指標、TC1–TC7） | 各負責人 |
  
 ## 本機執行
  
@@ -89,6 +93,21 @@ flask --app run experiment-report --days 3   # demo 前看 3 天的先行指標
 ```
 
 admin 登入後也可以看 `/admin/experiment/report.json`（加 `?days=3` 同上）。
+
+其他指令與頁面：
+
+```bash
+flask --app run llm-check        # 用示範講義真的打一次 LLM，印出題數、耗時、token、成本（會花一點錢）
+flask --app run send-reminders   # 送出今天到期的複習提醒（可用 cron 每天跑）
+```
+
+| 路徑 | 誰能看 | 內容 |
+| --- | --- | --- |
+| `/healthz` | 所有人 | 健康檢查，回 `{"status": "ok"}`（smoke 檢查用） |
+| `/admin/metrics.json` | admin | 黃金指標、LLM 用量與成本、SLO、各 flag 分組，見 [docs/slo.md](docs/slo.md) |
+| `/admin/flags` | admin | flag 控制台、rollout、kill switch，見 [docs/ops/feature-flags.md](docs/ops/feature-flags.md) |
+
+LLM 相關設定（`LLM_BASE_URL`、逾時、每日預算）見 [docs/ops/llm-rollout.md](docs/ops/llm-rollout.md)。
  
 ### 環境變數
  
@@ -129,24 +148,40 @@ admin 登入後也可以看 `/admin/experiment/report.json`（加 `?days=3` 同�
 - **Secret scanning＋Push protection**：已開啟，推送含金鑰的 commit 會被擋下。
 - **SCA**：Dependabot 每週檢查 pip 與 GitHub Actions 並自動開 PR；CI 每次 push／PR 用 `pip-audit --strict` 把關，有已知漏洞就失敗。
 - **CI 最小權限**：workflow 預設 `permissions: contents: read`。
+- **Smoke 檢查**：CI 的 `smoke` job 用 `APP_ENV=production` 啟動 app，確認 `/healthz`、`/login` 回 200；secret 沒設好 app 會拒絕啟動，job 就失敗。`test`、`smoke` 都不讀真的 `LLM_API_KEY`，測試一律用 stub。
 - **伺服器端授權**：每個受保護路由都檢查登入、角色與資源擁有者（防 IDOR）；未登入 401、無權限 403。
 - **PDF 上傳**：檢查副檔名與檔頭 `%PDF-`、大小與頁數上限，檔名去除路徑。
-- **LLM**：講義內容只當資料不當指令（防 prompt injection），輸出用固定 JSON 格式驗證，每人每日呼叫有上限。
+- **LLM**：講義內容只當資料不當指令（防 prompt injection），輸出用固定 JSON 格式驗證，每人每日呼叫有上限；log 只記模型、token、耗時、成本，不記 prompt、講義與回答。
+- **監控**：SLO 99%（AI 解析 5 秒內成功回應），burn rate 三級告警，處理步驟見 [docs/slo.md](docs/slo.md) 與 [kill switch 手冊](docs/ops/kill-switch-runbook.md)。
 ## 開發流程
  
 1. 每件工作對應一張 issue，放在 Project board 上。
 2. 從 `main` 開分支，只改自己負責的檔案。
 3. 開 PR：照 PR 模板填寫（做了什麼、`Closes #issue`、怎麼測的、需要特別看的地方），並指定一位組員審核。
 4. 審核者在 **1 個工作天內**回覆，留具體意見（Blocking／Suggestion／Question），不要只寫 LGTM。
-5. 作者回覆意見、推修正；有 approve、CI（`test`、`sca`）通過、討論都 resolved 才合併。
+5. 作者回覆意見、推修正；有 approve、CI（`test`、`sca`、`smoke`）通過、討論都 resolved 才合併。
 6. 共用介面（`g.user`、`login_required`、`role_required`、`can_view_material`、`is_on`、`feature_required`）的名稱不要自行更改。
 
 `main` 有 ruleset（`protect-main`）保護，以下由 GitHub 強制執行：
 
 - 不能直接 push 到 `main`，一律走 PR；不能 force push、不能刪除 `main`
 - 至少 1 個 approve；有新的 push 時舊的 approve 會失效，推修正後要請審核者再按一次
-- 必須通過 `test`、`sca` 兩個檢查
+- 必須通過 `test`、`sca`、`smoke` 三個檢查
 - 所有 review 討論都要 resolved
+## 文件
+
+| 文件 | 內容 | 負責 |
+| --- | --- | --- |
+| [docs/期末專案分工.md](docs/期末專案分工.md) | 分工、A11 審查順序、進度 | Juinn |
+| [docs/design/experiment.md](docs/design/experiment.md) | 兩個假設、事件、ON/OFF 畫面 | 張 |
+| [docs/design/user-flow.md](docs/design/user-flow.md) | 改版前後的 user flow | 張 |
+| [docs/security/auth.md](docs/security/auth.md) | 認證與授權設計 | 陳儀珊 |
+| [docs/CourseBuddy_security_architecture.drawio](docs/CourseBuddy_security_architecture.drawio) | 安全架構圖 | 林 |
+| [docs/ops/feature-flags.md](docs/ops/feature-flags.md) | flag 架構、rollout 計畫 | 賴 |
+| [docs/ops/kill-switch-runbook.md](docs/ops/kill-switch-runbook.md) | 出事時怎麼關 flag | 賴 |
+| [docs/ops/llm-rollout.md](docs/ops/llm-rollout.md) | ai_quiz 串接真實 LLM 與上線檢查 | Juinn |
+| [docs/slo.md](docs/slo.md) | SLI／SLO、burn rate 告警與處理 | 賴 |
+
 ## 時程
  
 | 時間 | 目標 |
