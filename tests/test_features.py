@@ -14,7 +14,7 @@ import pytest
 import requests
 
 from app import create_app
-from app.quiz_engine import (build_document, extract_terms, generate_quiz, make_quiz,
+from app.quiz_engine import (build_document, clean_pages, extract_terms, generate_quiz, make_quiz,
                              review_schedule, validate_questions)
 from app.store import SAMPLE_AI_WEEK3, SAMPLE_BETTY, SAMPLE_BOB_NOTE
 from tests.conftest import As
@@ -96,7 +96,7 @@ def go_to(app, day):
 # =====================================================================
 # 出題邏輯（quiz_engine）
 # =====================================================================
-@pytest.mark.parametrize("pages", [SAMPLE_AI_WEEK3, SAMPLE_BOB_NOTE, SAMPLE_BETTY])
+@pytest.mark.parametrize("pages", [SAMPLE_AI_WEEK3, SAMPLE_BETTY])
 def test_stub_quiz_is_well_formed(pages):
     quiz = generate_quiz(pages, n=5)
     assert quiz, "範例講義應該出得了題"
@@ -163,8 +163,15 @@ class FakeResp:
         return self.payload
 
 
-def llm_payload(n=5):
-    qs = [{"question": f"第 {i} 題：過擬合是什麼？", "options": ["A", "B", "C", "D"], "answer": "B",
+AI_WEEK3_OPTIONS = (["正規化", "過擬合", "交叉驗證", "強化學習"], "過擬合")
+BETTY_OPTIONS = (["激活函數", "反向傳播", "神經網路", "最佳化器"], "反向傳播")
+
+
+def llm_payload(n=5, options=AI_WEEK3_OPTIONS):
+    # 選項要用講義裡的詞（#69：錯誤選項必須出自講義，否則整題丟掉）
+    opts, ans = options
+    qs = [{"question": f"第 {i} 題：下列哪一個是講義提到的概念？",
+           "options": opts, "answer": ans,
            "explanation": "模型記住雜訊。", "page": 3} for i in range(n)]
     return {"choices": [{"message": {"content": "```json\n" + json.dumps({"questions": qs}) + "\n```"}}],
             "usage": {"total_tokens": 2000}}
@@ -364,7 +371,7 @@ def test_report_and_retry_events(app, flags_file, as_):
 def test_llm_call_is_recorded(app, flags_file, as_, monkeypatch):
     both_on(flags_file)
     app.config.update(LLM_CFG)
-    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp(llm_payload()))
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp(llm_payload(options=BETTY_OPTIONS)))
     betty = as_("betty")
     assert new_quiz(betty, BETTY_MAT)["source"] == "llm"
     s = summary(app)["ai_quiz"]["on"]
@@ -637,7 +644,7 @@ def metrics_logs():
 def test_llm_telemetry_log_has_no_prompt_or_key(app, flags_file, as_, monkeypatch, caplog, metrics_logs):
     betty = as_("betty")
     app.config.update(LLM_CFG)
-    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp(llm_payload()))
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp(llm_payload(options=BETTY_OPTIONS)))
     with caplog.at_level(logging.INFO):
         assert new_quiz(betty, BETTY_MAT)["source"] == "llm"
     entries = [e for e in metrics_logs() if e["type"] == "llm_call"]
@@ -703,3 +710,73 @@ def test_llm_check_command(app, monkeypatch):
     monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResp({}, status=401))
     r = runner.invoke(args=["llm-check"])
     assert r.exit_code == 1 and "退回規則式題目" in r.output
+
+
+# =====================================================================
+# 題目品質（#69）：頁首標題不出題、錯誤選項只來自同一份講義
+# =====================================================================
+OS_PAGES = [
+    "作業系統 Operating Systems 2026 秋\n行程管理\n行程（process）是執行中的程式，每個行程有自己的位址空間。\n"
+    "作業系統用行程控制區塊（PCB）記錄行程的狀態與暫存器內容。\n2026/12/01\nPage 1",
+    "作業系統 Operating Systems 2026 秋\nCPU 排程\n先到先服務（FCFS）依抵達順序執行，可能造成護航效應。\n"
+    "最短工作優先（SJF）可以讓平均等待時間最短。\n2026/12/01\nPage 2",
+    "作業系統 Operating Systems 2026 秋\n同步\n號誌（semaphore）是一個整數變數，用 wait 與 signal 操作。\n"
+    "互斥鎖（mutex）確保同一時間只有一個行程進入臨界區。\n2026/12/01\nPage 3",
+    "作業系統 Operating Systems 2026 秋\n死結\n死結的四個必要條件：互斥、持有並等待、不可搶奪、循環等待。\n"
+    "銀行家演算法（Banker's algorithm）在配置資源前檢查系統是否安全。\n2026/12/01\nPage 4",
+]
+
+
+def test_clean_pages_drops_header_footer_title_and_page_numbers():
+    cleaned = clean_pages(OS_PAGES)
+    assert len(cleaned) == len(OS_PAGES)              # 頁數不變，頁碼才對得上
+    for text in cleaned:
+        assert "Operating Systems" not in text      # 每頁都有的頁首
+        assert "Page" not in text and "2026/12/01" not in text   # 頁尾、日期
+    assert not cleaned[0].startswith("行程管理")       # 短而沒有句號的第一行 = 標題
+    assert "行程（process）" in cleaned[0]
+
+
+def test_clean_pages_strips_page_prefix():
+    assert clean_pages(["第 1 頁：作業系統行程\n行程（process）是執行中的程式，每個行程有自己的位址空間。"]) == \
+        ["行程（process）是執行中的程式，每個行程有自己的位址空間。"]
+
+
+def test_stub_never_asks_about_headers_or_titles():
+    quiz = generate_quiz(OS_PAGES, n=10)
+    assert quiz
+    for q in quiz:
+        assert "Operating" not in q["question"] and "Systems" not in q["question"]
+        assert "Page" not in q["options"] and "Operating" not in q["options"]
+        left = q["question"].replace("_____", "")
+        assert len(left.strip()) >= 8
+
+
+def test_stub_distractors_come_from_same_material():
+    text = "\n".join(OS_PAGES)
+    for q in generate_quiz(OS_PAGES, n=10):
+        for o in q["options"]:
+            assert o in text, f"選項「{o}」不在講義裡"
+        lens = [len(o) for o in q["options"]]
+        assert max(lens) <= 2 * min(lens)
+
+
+def test_stub_short_note_does_not_borrow_outside_terms():
+    # 只有一句話的筆記湊不到 3 個講義內的錯誤選項：寧可不出題，也不拿別科的詞充數
+    text = "\n".join(SAMPLE_BOB_NOTE)
+    for q in generate_quiz(SAMPLE_BOB_NOTE, n=5):
+        assert all(o in text for o in q["options"])
+
+
+def test_llm_question_with_outside_distractor_is_dropped():
+    doc = "\n".join(OS_PAGES).lower()
+    good = {"question": "依抵達順序執行的排程是？", "options": ["先到先服務", "最短工作優先", "互斥鎖", "號誌"],
+            "answer": "先到先服務", "page": 2}
+    bad = {**good, "options": ["先到先服務", "激活函數", "梯度下降", "號誌"]}
+    out = validate_questions({"questions": [good, bad]}, n_pages=4, n=5, doc=doc)
+    assert [q["options"] for q in out] == [good["options"]]
+
+
+def test_llm_prompt_asks_for_same_type_distractors_from_document():
+    from app.quiz_engine import SYSTEM_PROMPT
+    assert "這份講義裡出現過的詞" in SYSTEM_PROMPT and "頁首" in SYSTEM_PROMPT
