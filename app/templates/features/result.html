@@ -35,9 +35,28 @@
       {% if expl.page %}
       <a class="source" href="{{ url_for('main.material', mid=expl.material_id) }}#page-{{ expl.page }}">出自講義第 {{ expl.page }} 頁<span aria-hidden="true"> →</span></a>
       {% endif %}
-      <form method="post" action="{{ url_for('features.report_page', qid=quiz.id, qi=qi) }}" class="inline">
+    </div>
+    {# 回饋（#34）：👍／👎 每題一次、回報錯誤一次。沒有 JS 時是一般表單；feedback.js 會改成不換頁送出。
+       送過的就顯示「已收到回饋」，不再出現按鈕。事件名稱跟賴對過：ai_feedback_up / ai_feedback_down / ai_report_error。 #}
+    <div class="feedback" data-feedback
+         data-api="{{ url_for('features.api_feedback', qid=quiz.id, qi=qi) }}" data-csrf="{{ csrf_token() }}">
+      <form method="post" action="{{ url_for('features.feedback_page', qid=quiz.id, qi=qi) }}" class="fb-vote">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <button class="link small muted">回報解析錯誤</button>
+        {% if fb.vote %}
+        <p class="fb-done" role="status">已收到回饋：{{ "👍 有幫助" if fb.vote == "up" else "👎 沒幫助" }}</p>
+        {% else %}
+        <span class="fb-label">這則解析有幫助嗎？</span>
+        <button class="fb-btn" name="kind" value="up" aria-label="有幫助"><span aria-hidden="true">👍</span> 有幫助</button>
+        <button class="fb-btn" name="kind" value="down" aria-label="沒幫助"><span aria-hidden="true">👎</span> 沒幫助</button>
+        {% endif %}
+      </form>
+      <form method="post" action="{{ url_for('features.feedback_page', qid=quiz.id, qi=qi) }}" class="fb-report">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        {% if fb.reported %}
+        <p class="fb-done" role="status">已收到錯誤回報，我們會檢查這則解析</p>
+        {% else %}
+        <button class="link small muted" name="kind" value="report">回報解析錯誤</button>
+        {% endif %}
       </form>
     </div>
   </section>

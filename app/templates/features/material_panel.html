@@ -2,7 +2,8 @@
    核心功能一直顯示；兩個實驗功能的區塊只在 ON 時出現（data-flag 給賴的 TC1 檢查）。 #}
 <section class="card">
   <h2>練習題</h2>
-  <form method="post" action="{{ url_for('features.new_quiz', mid=m.id) }}" class="inline">
+  <form method="post" action="{{ url_for('features.new_quiz', mid=m.id) }}" class="inline"
+        data-busy="正在出題，請稍候…">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <button class="btn primary">用這份講義出題</button>
   </form>

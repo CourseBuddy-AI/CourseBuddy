@@ -55,7 +55,9 @@ flag 怎麼分組、rollout 和 kill switch 請看賴的 [`docs/ops/feature-flag
 | `ai_quiz` | `explanation_shown` | 答錯後解析出現在結果頁 | `explanation_for()` | H2 護欄 ② 的分母 |
 | | `explanation_latency_ms` | 同上，記產生解析花的時間 | `explanation_for()` | H2 護欄 ① |
 | | `question_retry` | 同一題第二次作答，`value` = 1 答對、0 答錯 | `record_answer()` | H2 成功指標 |
-| | `explanation_reported` | 按「回報解析錯誤」 | `POST .../report` | H2 護欄 ② |
+| | `explanation_reported` | 按「回報解析錯誤」（A12 起由回饋路由一起記） | `POST .../feedback`（`kind=report`） | H2 護欄 ② |
+| | `ai_feedback_up`／`ai_feedback_down` | 解析下方按 👍／👎，每題只能選一次（#34） | `POST .../feedback`（`kind=up`／`down`） | 輔助：解析有沒有幫助 |
+| | `ai_report_error` | 按「回報解析錯誤」，每題一次（#34） | `POST .../feedback`（`kind=report`） | 輔助：跟賴的 SLO 看板對照 |
 
 另外每個請求都會記 `request`、`error`，用來算兩個 flag 共同的錯誤率護欄。
 

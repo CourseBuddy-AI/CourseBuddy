@@ -78,7 +78,7 @@ def test_successful_upload_still_uses_top_flash(app):
     alice = login(app, "alice")
     r = upload(alice, GOOD, url="/materials/upload")
     html = alice.get(r.headers["Location"]).get_data(as_text=True)
-    assert 'class="flash"' in html and "已上傳" in html and "upload-error" not in html
+    assert 'class="flash flash-' in html and "已上傳" in html and "upload-error" not in html
 
 
 def test_message_is_consumed_after_one_view(app):

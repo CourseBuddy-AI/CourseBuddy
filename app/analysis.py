@@ -21,7 +21,7 @@ OFF 組比例是 0 時無法算相對提升（lift = None），只要 ON 組 > 0
 from __future__ import annotations
 
 import click
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, render_template, request
 
 from .auth import role_required
 
@@ -159,6 +159,16 @@ def admin_report():
     if days not in ("3", "7"):
         return jsonify(error="days must be 3 or 7"), 400
     return jsonify(report(int(days)))
+
+
+@bp.get("/admin/experiment")
+@role_required("admin")
+def admin_experiment():
+    """實驗結果頁（#34，畫面：張）：同一份 report()，給人看的版本。天數規則跟 report.json 一樣。"""
+    days = request.args.get("days", "7")
+    if days not in ("3", "7"):
+        return jsonify(error="days must be 3 or 7"), 400
+    return render_template("admin_experiment.html", r=report(int(days)), days=int(days))
 
 
 def init_app(app) -> None:

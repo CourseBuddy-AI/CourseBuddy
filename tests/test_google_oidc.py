@@ -64,7 +64,7 @@ class FakeGoogle:
         return {"access_token": "fake-access", "token_type": "Bearer", "id_token": id_token}
 
     def start(self, client):
-        """按「使用學校 Google 帳號登入」，回傳 Google 收到的 state；nonce 記下來給 id_token 用。"""
+        """按「使用 Google 帳戶登入」，回傳 Google 收到的 state；nonce 記下來給 id_token 用。"""
         r = client.get("/login/google")
         assert r.status_code == 302
         q = parse_qs(urlparse(r.headers["Location"]).query)
@@ -249,7 +249,7 @@ def test_demo_login_only_in_development(env, demo):
     c = app.test_client()
     page = c.get("/login").get_data(as_text=True)
     assert ("開發模式" in page) is demo
-    assert "使用學校 Google 帳號登入" in page
+    assert "使用 Google 帳戶登入" in page
     with c.session_transaction() as s:      # 放一個合法的 CSRF token，確保擋下來的是路由本身而不是 CSRF
         s["csrf"] = "t"
     r = c.post("/login", data={"uid": "admin", "csrf": "t"})

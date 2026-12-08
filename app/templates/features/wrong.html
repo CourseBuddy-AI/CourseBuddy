@@ -13,9 +13,16 @@
         <a class="btn small" href="{{ url_for('features.quiz_page', qid=quiz.id, q=w.qi) }}">重做</a>
       </span>
     </li>
-  {% else %}
-    <li class="muted">目前沒有錯題。</li>
   {% endfor %}
   </ul>
+  {% if not items %}
+  {# 空白狀態（#34）：說明為什麼是空的＋下一步 #}
+  <div class="empty">
+    <span class="empty-icon" aria-hidden="true">✓</span>
+    <p class="empty-title">目前沒有錯題</p>
+    <p class="muted small">做練習題時答錯的題目會自動收進來，之後可以在這裡重做。</p>
+    <a class="btn primary" href="{{ url_for('main.dashboard') }}">去我的講義出題</a>
+  </div>
+  {% endif %}
 </section>
 {% endblock %}

@@ -82,7 +82,7 @@ def init_google(app) -> None:
             token = oauth.google.authorize_access_token()
         except Exception as e:  # state 不符、nonce 不符、code 無效、id_token 簽章／iss／aud／exp 驗證失敗
             current_app.logger.warning("google login failed: %s", type(e).__name__)
-            abort_user(401, "Google 登入沒有完成或已逾時，請回登入頁重新按一次「使用學校 Google 帳號登入」。")
+            abort_user(401, "Google 登入沒有完成或已逾時，請回登入頁重新按一次「使用 Google 帳戶登入」。")
         sub, email = check_claims(token.get("userinfo") or {})
 
         store = current_app.extensions["store"]
