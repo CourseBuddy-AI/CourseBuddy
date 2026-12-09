@@ -1,0 +1,38 @@
+{# 弱點地圖（features.weak_map）：依這個人在這份講義的作答，標出哪幾頁最常錯。
+   由 material_panel.html include；還沒作答過時 wm 是 None，整塊不顯示。 #}
+{% if wm %}
+<section class="card weakmap" aria-labelledby="wm-h">
+  <div class="wm-head">
+    <h2 id="wm-h">你的弱點地圖</h2>
+    <p class="muted small">依你在這份講義的 {{ wm.answered }} 次作答（答錯 {{ wm.wrong }} 次）。顏色越深，那一頁錯越多；點格子跳到那一頁。</p>
+  </div>
+  <ol class="wm-grid">
+    {% for p in wm.pages %}
+    <li><a class="wm-cell lv-{{ p.level }}" href="#page-{{ p.no }}"
+           title="第 {{ p.no }} 頁：{% if p.answered %}答 {{ p.answered }} 次、錯 {{ p.wrong }} 次{% else %}還沒考過{% endif %}">
+      <span class="wm-no">{{ p.no }}</span>{% if p.wrong %}<span class="wm-x">×{{ p.wrong }}</span>{% endif %}
+    </a></li>
+    {% endfor %}
+  </ol>
+  <p class="wm-legend muted small">
+    <span><i class="lv-none"></i>還沒考過</span><span><i class="lv-ok"></i>都答對</span>
+    <span><i class="lv-1"></i>偶爾錯</span><span><i class="lv-2"></i>常錯</span><span><i class="lv-3"></i>大多答錯</span>
+  </p>
+  {% if wm.weak %}
+  <h3 class="wm-sub">最需要加強</h3>
+  <ul class="wm-weak">
+    {% for p in wm.weak %}
+    <li>
+      <span class="wm-rank">{{ loop.index }}</span>
+      <span class="wm-what"><strong>第 {{ p.no }} 頁</strong>
+        <span class="muted small">答錯 {{ p.wrong }}／{{ p.answered }} 次{% if p.open %}，錯題本還有 {{ p.open }} 題{% endif %}</span></span>
+      <a class="btn small" href="#page-{{ p.no }}">看這頁講義</a>
+      {% if p.open %}<a class="btn small primary" href="{{ url_for('features.wrong_book', m=m.id) }}">重做錯題</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="wm-good">目前作答的頁都答對了，繼續出題看看其他頁。</p>
+  {% endif %}
+</section>
+{% endif %}
