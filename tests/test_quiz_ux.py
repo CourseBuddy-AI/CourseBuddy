@@ -243,3 +243,23 @@ def test_material_page_renders_slide_titles_and_tables(app, login):
     html = login("alice").get("/materials/4").get_data(as_text=True)
     assert '<h3 class="slide-title">Learning Objectives</h3>' in html
     assert "<th>Key term</th>" in html and "<td>投影運算</td>" in html
+
+
+# ---------- 長講義：AI 出題要讀得到後面的頁 ----------
+def test_llm_quiz_reads_whole_long_material(monkeypatch):
+    import requests
+    from app.quiz_engine import LLMError, _llm_once
+    sent = {}
+
+    def fake_post(url, json, timeout, headers):
+        sent["doc"] = json["messages"][1]["content"]
+        raise requests.ConnectionError("stop here")
+    monkeypatch.setattr(requests, "post", fake_post)
+    pages = [f"Topic {i}: " + "SQL text " * 70 for i in range(1, 42)]       # 41 頁、每頁約 650 字，共約 27,000 字
+    cfg = {"LLM_API_KEY": "k", "LLM_MODEL": "m"}
+    with pytest.raises(LLMError):
+        _llm_once(pages, cfg, 5, 10)
+    assert "[第 41 頁]" in sent["doc"] and "Topic 41:" in sent["doc"]
+    with pytest.raises(LLMError):
+        _llm_once(pages, {**cfg, "LLM_MAX_INPUT_CHARS": 12_000}, 5, 10)    # config 可以調回去
+    assert "[第 41 頁]" not in sent["doc"]

@@ -30,7 +30,7 @@ import requests
 log = logging.getLogger(__name__)
 
 REVIEW_OFFSETS = (1, 3, 7)  # 間隔重複：答錯後第 1、3、7 天
-LLM_MAX_INPUT_CHARS = 12_000
+LLM_MAX_INPUT_CHARS = 40_000   # 約 40 頁投影片；原本 12,000 字只讀得到長講義的前三分之一。config 可覆蓋
 LLM_TIMEOUT = 30              # 一次出題最多等幾秒（含重試）；config 的 LLM_TIMEOUT_SECONDS 可以覆蓋
 LLM_RETRY_MIN_SECONDS = 5     # 剩下的時間少於這個就不重試，直接退回規則式題目
 MAX_Q_LEN, MAX_OPT_LEN, MAX_EXPL_LEN = 300, 150, 500
@@ -330,7 +330,8 @@ def _llm_once(pages: list[str], config, n: int, timeout: float) -> tuple[list[di
         "model": config["LLM_MODEL"],
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT.format(n=n)},
-            {"role": "user", "content": build_document(pages)},
+            {"role": "user", "content": build_document(
+                pages, limit=int(config.get("LLM_MAX_INPUT_CHARS") or LLM_MAX_INPUT_CHARS))},
         ],
         "temperature": 0.3,
         "response_format": {"type": "json_object"},
