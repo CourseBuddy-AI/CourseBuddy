@@ -23,12 +23,14 @@
     <h2>講義內容</h2>
     <span class="muted small">點一頁展開全文</span>
   </div>
+  {% set wm_pages = (weak_map(m) or {}).get("by_page", {}) if weak_map is defined else {} %}
   <ol class="pages page-cards">
   {% for p in pages %}
     <li id="page-{{ loop.index }}">
       <details>
         <summary>
           <span class="pageno">第 {{ loop.index }} 頁</span>
+          {% set wp = wm_pages.get(loop.index) %}{% if wp and wp.wrong %}<span class="weak-badge lv-{{ wp.level }}" title="你在這頁答錯 {{ wp.wrong }} 次">錯 {{ wp.wrong }}</span>{% endif %}
           <span class="preview">{{ p.preview|truncate(90, true, "…") if p.preview else "（這頁沒有文字）" }}</span>
         </summary>
         <div class="page-body">

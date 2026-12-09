@@ -30,5 +30,7 @@
   <p class="muted small" data-flag="ai_quiz">答錯時會顯示 AI 解析，並標出出自講義第幾頁。</p>
   {% endif %}
 </section>
+{% set wm = weak_map(m) %}
+{% include "features/weak_map.html" with context %}
 {% set card = reminder_card() %}
 {% include "features/reminder_card.html" with context %}
