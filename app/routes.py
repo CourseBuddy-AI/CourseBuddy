@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import re
+
 from flask import (Blueprint, abort, current_app, g, jsonify, redirect, render_template,
                    request, url_for)
 
@@ -53,6 +55,16 @@ def logout():
 @login_required
 def dashboard():
     return render_template("dashboard.html", materials=store().materials_of(g.user.id))
+
+
+_CJK = r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]"
+_CJK_GAP = re.compile(rf"(?<={_CJK})[ \t]+(?={_CJK})")
+
+
+@bp.app_template_filter("tidy")
+def tidy(text: str) -> str:
+    """講義頁顯示用：拿掉 PDF 擷取時中文字之間多出來的空白（「科 技 政 策」→「科技政策」），英文單字間的空白不動。"""
+    return _CJK_GAP.sub("", text or "")
 
 
 @bp.get("/materials/<int:mid>")

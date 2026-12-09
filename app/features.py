@@ -41,7 +41,8 @@ from .quiz_engine import REVIEW_OFFSETS, llm_configured, make_quiz, review_sched
 bp = Blueprint("features", __name__)
 
 CONFIG_DEFAULTS = {
-    "QUIZ_QUESTIONS": 5,          # 每次出幾題
+    "QUIZ_QUESTIONS": 5,          # 每次出幾題（預設值）
+    "QUIZ_QUESTION_CHOICES": (5, 10, 15),   # 使用者可以選的題數；上限控制 LLM 成本與回應時間
     "QUIZ_DAILY_LIMIT": 20,       # 每人每天最多出題幾次（控制 LLM 成本、防濫用）
     "LLM_BASE_URL": "",           # 空白 = OpenAI；Gemini / Groq 等 OpenAI 相容 API 填自己的網址
     "LLM_USD_PER_1K_TOKENS": 0.0006,
@@ -171,15 +172,26 @@ class QuotaExceeded(Exception):
     pass
 
 
-def create_quiz(material) -> Quiz:
+def question_count(raw) -> int:
+    """使用者選的題數：只接受 QUIZ_QUESTION_CHOICES 裡的值，其他（沒選、亂填、太大）都用預設值。"""
     cfg = current_app.config
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return cfg["QUIZ_QUESTIONS"]
+    return n if n in cfg["QUIZ_QUESTION_CHOICES"] else cfg["QUIZ_QUESTIONS"]
+
+
+def create_quiz(material, n: int | None = None) -> Quiz:
+    cfg = current_app.config
+    n = n or cfg["QUIZ_QUESTIONS"]
     key = (g.user.id, today())
     if fs().quota[key] >= cfg["QUIZ_DAILY_LIMIT"]:
         raise QuotaExceeded
     budget_left = metrics.get().cost_today("ai_quiz") <= cfg["LLM_DAILY_BUDGET_USD"]
     seed = len(fs().quizzes_of(g.user.id, material.id))   # 同一份講義再出一次，選項順序不同
     questions, source, usage = make_quiz(material.pages, cfg, seed=seed,
-                                         n=cfg["QUIZ_QUESTIONS"], budget_left=budget_left)
+                                         n=n, budget_left=budget_left)
     fs().quota[key] += 1
     if usage:      # 成功或失敗都記：失敗的呼叫一樣花錢（#35 review）
         metrics.record_llm_call(user=g.user, success=usage["success"],
@@ -340,7 +352,7 @@ def _was_wrong_before(a: Attempt) -> bool:
 def new_quiz(mid: int):
     m = get_material_or_abort(mid)
     try:
-        quiz = create_quiz(m)
+        quiz = create_quiz(m, question_count(request.form.get("n")))
     except QuotaExceeded:
         flash(f"今天的出題次數已達上限（{current_app.config['QUIZ_DAILY_LIMIT']} 次），明天就能再出題；"
               "已經出好的題目和錯題本還是可以用。", "error")
@@ -371,6 +383,34 @@ def answer_page(qid: int, qi: int):
     return render_template("features/result.html", quiz=quiz, qi=qi, q=quiz.questions[qi],
                            result=result, expl=explanation_for(quiz, qi) if show_expl else None,
                            fb=fs().feedback.get((g.user.id, qid, qi), {}), card=reminder_card())
+
+
+@bp.post("/quizzes/<int:qid>/submit")
+@login_required
+def submit_all(qid: int):
+    """整份送出：表單欄位 choice-<題號>，有作答的題目逐題用 record_answer() 記錄（和一題一題送出完全一樣，
+    錯題本、複習排程、H1／H2 指標都照常）；沒作答的題目跳過，列在結果頁上。"""
+    quiz = get_quiz_or_abort(qid)
+    picked = {i: request.form.get(f"choice-{i}") for i in range(len(quiz.questions))}
+    picked = {i: c for i, c in picked.items() if c}
+    if not picked:
+        flash("還沒有作答任何一題，選好答案後再整份送出", "error")
+        return redirect(url_for("features.quiz_page", qid=qid))
+    ai_on = enabled_for("ai_quiz", g.user)
+    rows = []
+    for i, q in enumerate(quiz.questions):
+        if i not in picked:
+            rows.append({"i": i, "q": q, "result": None, "expl": None})
+            continue
+        result = record_answer(quiz, i, picked[i])
+        expl = explanation_for(quiz, i) if (ai_on and not result["correct"]) else None
+        rows.append({"i": i, "q": q, "result": result, "expl": expl})
+    answered = [r for r in rows if r["result"]]
+    score = sum(1 for r in answered if r["result"]["correct"])
+    current_app.logger.info("quiz submitted uid=%s quiz=%s answered=%d correct=%d",
+                            g.user.id, qid, len(answered), score)
+    return render_template("features/summary.html", quiz=quiz, rows=rows, score=score,
+                           answered=len(answered), total=len(quiz.questions), card=reminder_card())
 
 
 @bp.post("/quizzes/<int:qid>/q/<int:qi>/report")
@@ -471,8 +511,9 @@ def _public(quiz: Quiz) -> dict:
 @login_required
 def api_new_quiz(mid: int):
     m = get_material_or_abort(mid)
+    body = request.get_json(silent=True) or {}
     try:
-        quiz = create_quiz(m)
+        quiz = create_quiz(m, question_count(body.get("n", request.form.get("n"))))
     except QuotaExceeded:
         return jsonify(error="quota_exceeded", status=429,
                        limit=current_app.config["QUIZ_DAILY_LIMIT"]), 429

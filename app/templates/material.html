@@ -1,18 +1,40 @@
 {% extends "base.html" %}
 {% block title %}{{ m.title }}{% endblock %}
 {% block content %}
-<section class="card">
-  <p><a href="{{ url_for('main.dashboard') }}">← 我的講義</a></p>
+{# 講義頁：標題與出題區放最上面（講義常有幾十頁，不用捲到最底才能出題）；
+   每頁一張可展開的卡片，預設只看開頭預覽。#page-N 錨點不變，AI 解析的「出自講義第 N 頁」連結會直接展開那一頁。
+   tidy：拿掉 PDF 擷取時中文字之間多出來的空白，只影響顯示。 #}
+<section class="card material-head">
+  <p class="back"><a href="{{ url_for('main.dashboard') }}">← 我的講義</a></p>
   <h1>{{ m.title }}</h1>
-  {% if m.filename %}<p class="muted small">來源檔案：{{ m.filename }}</p>{% endif %}
-  <ol class="pages">
-  {% for p in m.pages %}
-    <li id="page-{{ loop.index }}"><span class="pageno">第 {{ loop.index }} 頁</span>{{ p }}</li>
-  {% endfor %}
-  </ol>
+  <p class="muted small">
+    {% if m.filename %}來源檔案：{{ m.filename }} · {% endif %}共 {{ m.pages|length }} 頁
+  </p>
 </section>
 
 {# ↓ 張：兩個功能的 ON / OFF 區塊放這裡（作答、ai_quiz 解析、spaced_reminder 提醒）。
      畫面上藏起來只是 UX，伺服器端還有 feature_required 擋 API。 #}
 {% block features %}{% include "features/material_panel.html" ignore missing %}{% endblock %}
+
+<section class="card">
+  <div class="pages-head">
+    <h2>講義內容</h2>
+    <span class="muted small">點一頁展開全文</span>
+  </div>
+  <ol class="pages page-cards">
+  {% for p in m.pages %}
+    {% set text = p|tidy %}
+    <li id="page-{{ loop.index }}">
+      <details>
+        <summary>
+          <span class="pageno">第 {{ loop.index }} 頁</span>
+          <span class="preview">{{ text|replace("\n", " ")|truncate(90, true, "…") if text.strip() else "（這頁沒有文字）" }}</span>
+        </summary>
+        <div class="page-text">{{ text }}</div>
+      </details>
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+<script src="{{ url_for('static', filename='material.js') }}" defer></script>
 {% endblock %}

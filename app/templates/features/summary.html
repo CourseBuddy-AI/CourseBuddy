@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}作答結果{% endblock %}
+{% block content %}
+{# 整份送出的結果頁：分數＋每題對錯。和單題結果頁一樣，AI 解析只在 ai_quiz ON 組、答錯時出現（data-flag="ai_quiz"）。 #}
+<section class="card result summary">
+  <p class="back"><a href="{{ url_for('features.quiz_page', qid=quiz.id) }}">← 回到題目</a></p>
+  <div class="score">
+    <h1>答對 {{ score }} / {{ answered }} 題</h1>
+    <p class="muted small">
+      共 {{ total }} 題{% if answered < total %}，{{ total - answered }} 題沒有作答{% endif %}。
+      {% if score < answered %}答錯的題目已加入<a href="{{ url_for('features.wrong_book') }}">錯題本</a>。{% endif %}
+    </p>
+  </div>
+  <ol class="summary-list">
+  {% for r in rows %}
+    <li class="sum-item {{ 'skip' if not r.result else ('ok' if r.result.correct else 'bad') }}">
+      <p class="qtext"><span class="qno">第 {{ r.i + 1 }} 題</span>{{ r.q.question }}</p>
+      {% if not r.result %}
+        <p class="small muted">沒有作答 · <a href="{{ url_for('features.quiz_page', qid=quiz.id, q=r.i) }}">回去作答</a></p>
+      {% elif r.result.correct %}
+        <p class="answer right"><span class="tag ok">答對</span> {{ r.result.chosen }}</p>
+      {% else %}
+        <p class="answer mine"><span class="tag bad">答錯</span> 你的答案：<span>{{ r.result.chosen }}</span></p>
+        <p class="answer right">正確答案：<strong>{{ r.result.answer }}</strong></p>
+        {% if r.expl and flag_on("ai_quiz") %}
+        <div data-flag="ai_quiz" class="explain compact">
+          <p><span class="beta">AI 解析</span> {{ r.expl.explanation }}</p>
+          {% if r.expl.page %}
+          <a class="source small" href="{{ url_for('main.material', mid=r.expl.material_id) }}#page-{{ r.expl.page }}">出自講義第 {{ r.expl.page }} 頁 →</a>
+          {% endif %}
+        </div>
+        {% endif %}
+      {% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('features.quiz_page', qid=quiz.id) }}">再做一次</a>
+    {% if quiz.material_id %}<a class="btn primary" href="{{ url_for('main.material', mid=quiz.material_id) }}">回講義再出一份</a>{% endif %}
+  </div>
+</section>
+{% include "features/reminder_card.html" with context %}
+{% endblock %}
