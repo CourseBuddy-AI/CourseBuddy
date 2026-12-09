@@ -4,6 +4,7 @@
 - app/flags.py      賴：is_on、feature_required、Admin flag 控制台
 - app/features.py   Juinn：作答、AI 解析、第 1/3/7 天提醒
 - app/upload.py     林：PDF 上傳
+- app/page_ai.py    陳：講義頁「用 AI 整理這頁」
 檔案還不存在時直接略過，所以每個人可以各自合併，不會互相卡住。
 """
 from __future__ import annotations
@@ -21,7 +22,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from .auth import csrf_protect, csrf_token, load_user
 from .store import Store
 
-OPTIONAL_MODULES = ("app.flags", "app.features", "app.upload")
+OPTIONAL_MODULES = ("app.flags", "app.features", "app.upload", "app.page_ai")
 
 
 def _env_config() -> dict:
