@@ -421,11 +421,43 @@ def feedback_page(qid: int, qi: int):
 @bp.get("/wrong")
 @login_required
 def wrong_book():
-    items = []
-    for w in sorted(fs().wrong_of(g.user.id), key=lambda w: (w.wrong_on, w.quiz_id, w.qi)):
+    """錯題本（題卡版）：依講義分組，每題一張卡，標出「你選的」和正確答案。
+
+    - 你選的答案：取這題最後一次答錯時選的選項。
+    - AI 解析＋頁碼：只給 ai_quiz ON 組看（和作答結果頁同一個條件），直接讀題目裡的解析，
+      不呼叫 explanation_for()，所以不會多記 explanation_shown，H2 的指標只算作答結果頁。
+    - 「該複習」篩選、第 1／3／7 天進度：只給 spaced_reminder ON 組看（OFF 組維持原本只有錯題清單），H1 不受影響。
+    - ?hide=1 測驗模式：先遮住答案，點「看答案」才展開，適合自己先想一遍再對答案。
+    """
+    user, day = g.user, today()
+    remind_on = enabled_for("spaced_reminder", user)
+    ai_on = enabled_for("ai_quiz", user)
+    hide = request.args.get("hide") == "1"
+    only_due = remind_on and request.args.get("f") == "due"
+    try:
+        only_mid = int(request.args.get("m", ""))
+    except ValueError:
+        only_mid = None
+    last_wrong = {(a.quiz_id, a.qi): a.chosen for a in fs().attempts
+                  if a.user_id == user.id and not a.correct}
+    materials = current_app.extensions["store"].materials
+    groups: dict[int, dict] = {}
+    all_items = sorted(fs().wrong_of(user.id), key=lambda w: (w.wrong_on, w.quiz_id, w.qi), reverse=True)
+    due_count = sum(1 for w in all_items if w.is_due(day)) if remind_on else 0
+    for w in all_items:
         quiz = fs().quizzes[w.quiz_id]
-        items.append((w, quiz, quiz.questions[w.qi]))
-    return render_template("features/wrong.html", items=items, card=reminder_card(), today=today())
+        m = materials.get(quiz.material_id)
+        g_ = groups.setdefault(quiz.material_id, {"id": quiz.material_id, "title": m.title if m else "（講義已刪除）",
+                                                   "items": [], "total": 0})
+        g_["total"] += 1
+        if (only_due and not w.is_due(day)) or (only_mid is not None and only_mid != quiz.material_id):
+            continue
+        q = quiz.questions[w.qi]
+        g_["items"].append({"w": w, "quiz": quiz, "q": q, "chosen": last_wrong.get((w.quiz_id, w.qi)),
+                            "due": remind_on and w.is_due(day)})
+    return render_template("features/wrong.html", groups=list(groups.values()), total=len(all_items),
+                           due_count=due_count, remind_on=remind_on, ai_on=ai_on, hide=hide,
+                           only_due=only_due, only_mid=only_mid, card=reminder_card(), today=day)
 
 
 @bp.get("/review/<int:qid>/<int:qi>")
