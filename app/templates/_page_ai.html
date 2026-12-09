@@ -1,0 +1,13 @@
+{# 一頁的 AI 整理結果（app/page_ai.py）。內容全部經 Jinja 自動跳脫，模型輸出不會被當 HTML。 #}
+<p class="ai-badge"><span class="tag-ai">AI 整理</span><span class="muted small">只重排原文，不新增內容；有疑問請看下方「原始文字」。</span></p>
+{% if ai.title %}<h3 class="page-title">{{ ai.title }}</h3>{% endif %}
+{% for s in ai.sections %}
+  {% if s.heading %}<h4>{{ s.heading }}</h4>{% endif %}
+  {% if s.points %}<ul class="sym">{% for pt in s.points %}<li>{{ pt }}</li>{% endfor %}</ul>{% endif %}
+  {% if s.table %}
+  <div class="ai-table-wrap"><table class="ai-table">
+    {% if s.table.header and s.table.header|select|list %}<thead><tr>{% for h in s.table.header %}<th>{{ h }}</th>{% endfor %}</tr></thead>{% endif %}
+    <tbody>{% for r in s.table.rows %}<tr>{% for c in r %}<td>{{ c }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+{% endfor %}

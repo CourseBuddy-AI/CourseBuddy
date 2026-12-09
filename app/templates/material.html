@@ -4,7 +4,8 @@
 {# 講義頁：標題與出題區放最上面（講義常有幾十頁，不用捲到最底才能出題）；
    每頁一張可展開的卡片，預設只看開頭預覽。#page-N 錨點不變，AI 解析的「出自講義第 N 頁」連結會直接展開那一頁。
    每頁內容由 routes.format_pages() 整理成標題／小標／條列／段落，並拿掉頁首頁尾、頁碼、日期；
-   規則判斷錯也不會少內容，「原始文字」可以看擷取的原文。只影響顯示，講義原文與出題都不變。 #}
+   規則判斷錯也不會少內容，「原始文字」可以看擷取的原文。只影響顯示，講義原文與出題都不變。
+   有設定 LLM 時每頁多一個「用 AI 整理這頁」（app/page_ai.py）：整理過的頁改顯示 AI 版面並標「AI 整理」，規則排版藏起來。 #}
 <section class="card material-head">
   <p class="back"><a href="{{ url_for('main.dashboard') }}">← 我的講義</a></p>
   <h1>{{ m.title }}</h1>
@@ -31,12 +32,27 @@
           <span class="preview">{{ p.preview|truncate(90, true, "…") if p.preview else "（這頁沒有文字）" }}</span>
         </summary>
         <div class="page-body">
+          {% set ai = page_ai_cached(m.id, loop.index) %}
+          {% if ai %}
+          <div class="ai-layout">{% include "_page_ai.html" %}</div>
+          {% else %}
+          <div class="ai-layout" hidden></div>
+          {% if page_ai_available() and p.raw.strip() %}
+          <form class="page-ai-form" method="post" action="{{ url_for('page_ai.organize_route', mid=m.id, page_no=loop.index) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button type="submit" class="btn-ai-organize">✨ 用 AI 整理這頁</button>
+            <span class="page-ai-status muted small" aria-live="polite"></span>
+          </form>
+          {% endif %}
+          {% endif %}
+          <div class="rule-layout"{% if ai %} hidden{% endif %}>
           {% if p.title %}<h3 class="page-title">{{ p.title }}</h3>{% endif %}
           {% for b in p.blocks %}
             {% if b.type == "sub" %}<h4>{{ b.text }}</h4>
             {% elif b.type == "ul" %}<ul class="{{ b.kind }}">{% for it in b["items"] %}<li>{{ it }}</li>{% endfor %}</ul>
             {% else %}<p>{{ b.text }}</p>{% endif %}
           {% endfor %}
+          </div>
           {% if p.raw.strip() %}
           <details class="raw"><summary>原始文字</summary><div class="page-text">{{ p.raw }}</div></details>
           {% endif %}

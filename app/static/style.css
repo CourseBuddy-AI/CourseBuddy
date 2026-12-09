@@ -346,3 +346,14 @@ code { font-size:.92em; background:#f3f4f6; border-radius:4px; padding:0 4px; }
 .page-body details.raw > summary::after { content:none; }
 .page-body details.raw .page-text { padding:8px 0 0; font-size:13px; color:var(--muted); white-space:pre-line; }
 .page-body ul.num { list-style:none; padding-left:4px; }
+
+/* 講義頁「用 AI 整理這頁」 */
+.page-ai-form { display:flex; align-items:center; gap:10px; margin:6px 0 10px; }
+.btn-ai-organize { font-size:13px; padding:5px 12px; border-radius:999px; border:1px solid var(--ai); background:transparent; color:var(--ai); cursor:pointer; }
+.btn-ai-organize:disabled { opacity:.5; cursor:wait; }
+.ai-badge { display:flex; align-items:center; gap:8px; margin:4px 0 8px; }
+.tag-ai { font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--ai); color:#fff; }
+.ai-table-wrap { overflow-x:auto; margin:6px 0 10px; }
+.ai-table { border-collapse:collapse; font-size:14px; min-width:50%; }
+.ai-table th, .ai-table td { border:1px solid var(--line); padding:4px 10px; text-align:left; vertical-align:top; }
+.ai-table th { background:rgba(0,0,0,.03); }
