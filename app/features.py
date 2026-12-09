@@ -631,6 +631,46 @@ def admin_experiment():
     return jsonify(experiment_stats())
 
 
+# ---------------- 弱點地圖：這份講義你哪幾頁最常錯 ----------------
+# ChatGPT 每次對話都從零開始；CourseBuddy 記得你每一次作答，所以能指出「你第 3 頁最不熟」。
+# 只用這個人自己在這份講義的作答紀錄，不同人互相看不到。不分 flag 組別都顯示（兩組看到的一樣，H1/H2 的比較不受影響）。
+WEAK_TOP_N = 3
+
+
+def weak_map(m) -> dict | None:
+    """回傳每頁的作答次數／答錯次數／錯題本還剩幾題，以及最需要加強的幾頁；還沒作答過就回 None。"""
+    user = g.get("user")
+    if not user:
+        return None
+    n_pages = max(len(getattr(m, "pages", []) or []), 1)
+    quizzes = {q.id: q for q in fs().quizzes_of(user.id, m.id)}
+    pages = {i: {"no": i, "answered": 0, "wrong": 0, "open": 0} for i in range(1, n_pages + 1)}
+
+    def page_of(quiz_id, qi):
+        p = quizzes[quiz_id].questions[qi].get("page")
+        return p if isinstance(p, int) and p in pages else None
+
+    for a in fs().attempts:
+        if a.user_id == user.id and a.quiz_id in quizzes and (p := page_of(a.quiz_id, a.qi)):
+            pages[p]["answered"] += 1
+            pages[p]["wrong"] += 0 if a.correct else 1
+    if not any(v["answered"] for v in pages.values()):
+        return None
+    for w in fs().wrong_of(user.id):
+        if w.quiz_id in quizzes and (p := page_of(w.quiz_id, w.qi)):
+            pages[p]["open"] += 1
+    for v in pages.values():
+        v["rate"] = v["wrong"] / v["answered"] if v["answered"] else 0.0
+        # level：none 沒考過／ok 全對／1–3 錯誤率由低到高（顏色深淺）
+        v["level"] = ("none" if not v["answered"] else "ok" if not v["wrong"]
+                      else 3 if v["rate"] >= 0.67 else 2 if v["rate"] >= 0.34 else 1)
+    weak = sorted((v for v in pages.values() if v["wrong"]),
+                  key=lambda v: (-v["open"], -v["rate"], -v["wrong"], v["no"]))[:WEAK_TOP_N]
+    return {"pages": list(pages.values()), "by_page": pages, "weak": weak,
+            "answered": sum(v["answered"] for v in pages.values()),
+            "wrong": sum(v["wrong"] for v in pages.values())}
+
+
 # ---------------- Admin：示範用的模擬日期（只限非 production） ----------------
 # 錯題提醒要到第 1、3、7 天才會出現，demo 現場和錄影都等不了；資料又只存在記憶體，
 # 不能改設定重開。所以讓 admin 在執行中把「今天」往後撥，所有頁面頂端會顯示模擬日期，
@@ -679,6 +719,7 @@ def init_app(app) -> None:
     app.jinja_env.globals.update(
         quizzes_for=lambda m: fs().quizzes_of(g.user.id, m.id) if g.get("user") else [],
         reminder_card=reminder_card,
+        weak_map=weak_map,
         review_offsets=REVIEW_OFFSETS,
         demo_clock=lambda: ({"today": today(), "real": date.today(), "steps": DEMO_CLOCK_STEPS,
                              "simulated": bool(current_app.config.get("FEATURES_TODAY"))}
