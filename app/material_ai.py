@@ -34,6 +34,8 @@ CONFIG_DEFAULTS = {
     "MATERIAL_AI_TIMEOUT_SECONDS": 90,   # 整份講義輸出較長，最多等幾秒
     "MATERIAL_AI_MAX_CHARS": None,       # 不另外限制，整份都送（上傳時已限制 50 頁 × 每頁 5,000 字）；可以設數字
 }
+RETRY_STATUS = {429, 500, 502, 503, 504}   # LLM 服務暫時忙碌（Gemini 常回 503）→ 自動重試
+RETRY_DELAYS = (3, 8)                       # 第 1、2 次重試前各等幾秒
 MAX_SECTIONS, MAX_POINTS, MAX_ROWS, MAX_COLS, MAX_TEXT, MAX_OVERVIEW = 15, 10, 30, 4, 400, 4
 
 SYSTEM_PROMPT = """你是課程複習助手。使用者會給你一整份講義（<document> 裡，每頁開頭有 [第 N 頁]）。
@@ -195,11 +197,8 @@ def summarize(pages: list[str], config) -> tuple[dict, dict]:
                 "cost_usd": total / 1000 * float(config.get("LLM_USD_PER_1K_TOKENS", 0.0006))}
 
     try:
-        r = requests.post(f"{base}/chat/completions", json=body,
-                          timeout=float(config.get("MATERIAL_AI_TIMEOUT_SECONDS") or 90),
-                          headers={"Authorization": f"Bearer {config['LLM_API_KEY']}"})
-        r.raise_for_status()
-        data = r.json()
+        data = _post_with_retry(f"{base}/chat/completions", body, config,
+                                float(config.get("MATERIAL_AI_TIMEOUT_SECONDS") or 90))
         raw_usage = data.get("usage") if isinstance(data, dict) and isinstance(data.get("usage"), dict) else {}
         summary = validate_summary(_parse_json(data["choices"][0]["message"]["content"]), doc, len(pages))
     except requests.RequestException as e:
@@ -217,6 +216,25 @@ def summarize(pages: list[str], config) -> tuple[dict, dict]:
     summary["covered_pages"] = covered
     summary["total_pages"] = len(pages)
     return summary, usage(True)
+
+
+def _post_with_retry(url: str, body: dict, config, budget: float) -> dict:
+    """LLM 回 429／5xx（暫時忙碌）就等一下再試，最多重試 len(RETRY_DELAYS) 次；全部加起來不超過 budget 秒。"""
+    deadline = time.monotonic() + budget
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        try:
+            r = requests.post(url, json=body, timeout=max(1.0, deadline - time.monotonic()),
+                              headers={"Authorization": f"Bearer {config['LLM_API_KEY']}"})
+            r.raise_for_status()
+            return r.json()
+        except requests.HTTPError as e:
+            status = getattr(e.response, "status_code", None)
+            last = attempt == len(RETRY_DELAYS)
+            if last or status not in RETRY_STATUS or deadline - time.monotonic() < RETRY_DELAYS[attempt] + 10:
+                raise
+            current_app.logger.info("material_ai retry status=%s attempt=%s", status, attempt + 1)
+            time.sleep(RETRY_DELAYS[attempt])
+    raise AssertionError("unreachable")
 
 
 def organize(material) -> dict:
@@ -264,6 +282,10 @@ MESSAGES = {
 DETAILS = {
     "timeout": "原因：AI 回應太久（逾時）。",
     "http_429": "原因：LLM 服務暫時限流（429），等一分鐘再試。",
+    "http_503": "原因：AI 服務現在太忙（503，Gemini 那邊的暫時狀況），已自動重試仍失敗，等一兩分鐘再按一次。",
+    "http_500": "原因：AI 服務暫時出錯（500），等一兩分鐘再按一次。",
+    "http_502": "原因：AI 服務暫時連不上（502），等一兩分鐘再按一次。",
+    "http_504": "原因：AI 服務回應太慢（504），等一兩分鐘再按一次。",
     "http_401": "原因：LLM_API_KEY 無效（401），請檢查 .env。",
     "http_403": "原因：LLM_API_KEY 沒有權限（403），請檢查 .env。",
     "http_404": "原因：找不到模型或網址（404），請檢查 LLM_MODEL、LLM_BASE_URL。",

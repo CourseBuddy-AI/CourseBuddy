@@ -45,6 +45,11 @@ def llm_app(tmp_path):
                        "FLAGS_FILE": str(tmp_path / "flags.json"), **LLM_CFG})
 
 
+@pytest.fixture(autouse=True)
+def no_retry_wait(monkeypatch):
+    monkeypatch.setattr("app.material_ai.RETRY_DELAYS", (0, 0))
+
+
 @pytest.fixture
 def fake_llm(monkeypatch):
     calls = []
@@ -56,6 +61,8 @@ def fake_llm(monkeypatch):
         if r == "echo":   # 原樣回傳講義第一行（一定找得到原文）
             first = json["messages"][1]["content"].split("\n")[2]
             return reply({"sections": [{"points": [first[:40]]}]})
+        if isinstance(r, list):          # 依序回應（測自動重試）
+            r = r.pop(0)
         if isinstance(r, Exception):
             raise r
         return r
@@ -130,7 +137,7 @@ def test_summary_returns_fragment_and_caches(llm_app, fake_llm):
     assert "AI 整理" in html and "<h4>監督式學習</h4>" in html and 'href="#page-1"' in html
     doc = calls[0]["body"]["messages"][1]["content"]
     assert doc.startswith("<document>") and "[第 1 頁]" in doc and "[第 3 頁]" in doc   # 整份一起送
-    assert calls[0]["timeout"] == 90
+    assert 89 < calls[0]["timeout"] <= 90
     assert summarize(alice).status_code == 200 and len(calls) == 1                   # 第二次用存起來的
     page = alice.get("/materials/1").get_data(as_text=True)
     assert page.count("AI 整理</span>") == 1 and "用 AI 整理整份講義" not in page
@@ -198,8 +205,28 @@ def test_failure_is_reported_and_not_cached(llm_app, fake_llm, resp):
     r = summarize(alice)
     assert r.status_code == 503 and r.get_json()["error"] == "failed" and "原因" in r.get_json()["message"]
     assert "監督式學習" in alice.get("/materials/1").get_data(as_text=True)          # 各頁內容不受影響
+    before = len(calls)                                                            # 500 會自動重試，次數不固定
     state["resp"] = reply(GOOD)
-    assert summarize(alice).status_code == 200 and len(calls) == 2                  # 可以再試
+    assert summarize(alice).status_code == 200 and len(calls) == before + 1        # 可以再試
+
+
+def test_retries_when_llm_is_busy(llm_app, fake_llm):
+    calls, state = fake_llm
+    state["resp"] = [FakeResp({}, status=503), FakeResp({}, status=429), reply(GOOD)]
+    assert summarize(as_user(llm_app, "alice")).status_code == 200 and len(calls) == 3
+
+
+def test_gives_up_after_retries_and_explains(llm_app, fake_llm):
+    calls, state = fake_llm
+    state["resp"] = FakeResp({}, status=503)
+    d = summarize(as_user(llm_app, "alice")).get_json()
+    assert len(calls) == 3 and d["detail"] == "http_503" and "太忙" in d["message"]
+
+
+def test_does_not_retry_bad_key(llm_app, fake_llm):
+    calls, state = fake_llm
+    state["resp"] = FakeResp({}, status=401)
+    assert summarize(as_user(llm_app, "alice")).get_json()["detail"] == "http_401" and len(calls) == 1
 
 
 def test_failure_reason_is_shown(llm_app, fake_llm):
