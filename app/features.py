@@ -42,7 +42,8 @@ bp = Blueprint("features", __name__)
 
 CONFIG_DEFAULTS = {
     "QUIZ_QUESTIONS": 5,          # 每次出幾題（預設值）
-    "QUIZ_QUESTION_CHOICES": (5, 10, 15),   # 使用者可以選的題數；上限控制 LLM 成本與回應時間
+    "QUIZ_MAX_QUESTIONS": 30,     # 使用者最多可以選幾題；LLM 要在 LLM_TIMEOUT 內一次回完，太多會超時退回規則式
+    "QUIZ_QUESTION_PRESETS": (5, 10, 15, 20, 30),   # 題數輸入框的快速選項
     "QUIZ_DAILY_LIMIT": 20,       # 每人每天最多出題幾次（控制 LLM 成本、防濫用）
     "LLM_BASE_URL": "",           # 空白 = OpenAI；Gemini / Groq 等 OpenAI 相容 API 填自己的網址
     "LLM_USD_PER_1K_TOKENS": 0.0006,
@@ -173,13 +174,15 @@ class QuotaExceeded(Exception):
 
 
 def question_count(raw) -> int:
-    """使用者選的題數：只接受 QUIZ_QUESTION_CHOICES 裡的值，其他（沒選、亂填、太大）都用預設值。"""
+    """使用者輸入的題數：1 到 QUIZ_MAX_QUESTIONS 之間；太大就用上限，沒填、亂填、0 或負數用預設值。"""
     cfg = current_app.config
     try:
-        n = int(raw)
+        n = int(str(raw).strip())
     except (TypeError, ValueError):
         return cfg["QUIZ_QUESTIONS"]
-    return n if n in cfg["QUIZ_QUESTION_CHOICES"] else cfg["QUIZ_QUESTIONS"]
+    if n < 1:
+        return cfg["QUIZ_QUESTIONS"]
+    return min(n, cfg["QUIZ_MAX_QUESTIONS"])
 
 
 def create_quiz(material, n: int | None = None) -> Quiz:

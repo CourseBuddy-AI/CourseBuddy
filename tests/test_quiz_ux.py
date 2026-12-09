@@ -31,9 +31,10 @@ def new_quiz(c, n=None):
 
 
 # ---------- 題數 ----------
-@pytest.mark.parametrize("n,expected", [(None, 5), ("5", 5), ("10", 10), ("15", 15),
-                                        ("99", 5), ("0", 5), ("-3", 5), ("abc", 5)])
-def test_question_count_only_allows_listed_choices(login, spy_n, n, expected):
+@pytest.mark.parametrize("n,expected", [(None, 5), ("1", 1), ("7", 7), ("10", 10), ("23", 23), ("30", 30),
+                                        (" 12 ", 12), ("31", 30), ("999", 30), ("0", 5), ("-3", 5),
+                                        ("abc", 5), ("", 5), ("2.5", 5)])
+def test_question_count_is_free_input_within_limit(login, spy_n, n, expected):
     new_quiz(login("alice"), n)
     assert spy_n == [expected]
 
@@ -46,9 +47,9 @@ def test_api_accepts_question_count(login, spy_n):
 
 def test_material_page_offers_question_count(login):
     html = login("alice").get("/materials/1").get_data(as_text=True)
-    assert '<select name="n">' in html
-    assert all(f'value="{c}"' in html for c in (5, 10, 15))
-    assert re.search(r'value="5"\s+selected', html)
+    assert re.search(r'<input type="number" name="n" value="5" min="1" max="30"', html)
+    assert all(f'<option value="{c}">' in html for c in (5, 10, 15, 20, 30))
+    assert "1–30" in html
 
 
 # ---------- 整份送出 ----------
@@ -154,3 +155,54 @@ def test_tidy_filter():
     assert tidy("SELECT 子 句 retrieves rows") == "SELECT 子句 retrieves rows"
     assert tidy("第一行\n第二行") == "第一行\n第二行"
     assert tidy(None) == ""
+
+
+# ---------- 講義頁：每頁內容排版 ----------
+SQL_PAGES = [
+    "2026/11/11\n1\nComparison Operators\n6-3\nChapter 6 · SQL Queries 25\nOperator Meaning Form\n"
+    "= A equals B A = B Score = 60\nDefinition\nUse WHERE to keep only rows that meet a condition.\n"
+    "Advantages\n1. Matches the user's real need.\n2. The result is more focused.\n"
+    "■ SELECT → chooses columns\n■ WHERE → chooses rows",
+] + [f"2026/11/11\n{i}\nTopic {i} Title\n6-{i}\nChapter 6 · SQL Queries {25 + 2 * i}\n"
+     f"The clause number {i} does something specific in a query." for i in range(2, 6)]
+
+
+def test_format_pages_hides_headers_and_structures_content():
+    from app.routes import format_pages
+    p = format_pages(SQL_PAGES)[0]
+    texts = [b.get("text") for b in p["blocks"]] + sum([b.get("items", []) for b in p["blocks"]], [])
+    assert p["title"] == "Comparison Operators"
+    assert not any(t and ("2026/11/11" == t or "Chapter 6" in t or t in ("1", "6-3")) for t in texts)
+    subs = [b["text"] for b in p["blocks"] if b["type"] == "sub"]
+    assert "Definition" in subs and "Advantages" in subs
+    lists = [b["items"] for b in p["blocks"] if b["type"] == "ul"]
+    assert ["1. Matches the user's real need.", "2. The result is more focused."] in lists
+    assert ["SELECT → chooses columns", "WHERE → chooses rows"] in lists       # ■ 拿掉
+    assert "= A equals B A = B Score = 60" in texts                            # 含 = 的行不當小標
+    assert p["preview"].startswith("Comparison Operators — ")
+    assert "Chapter 6 · SQL Queries 25" in p["raw"]                            # 原始文字還在
+
+
+def test_format_pages_never_hides_a_whole_page():
+    from app.routes import format_pages
+    same = [f"Same slide line\nAnother same line {i}" for i in range(4)]
+    assert all(p["title"] or p["blocks"] for p in format_pages(same))
+
+
+def test_format_pages_short_material_keeps_everything():
+    from app.routes import format_pages
+    p = format_pages(["死結\n死結是指兩個以上的行程互相等待對方釋放資源。"])[0]
+    assert p["title"] == "死結"
+    assert p["blocks"] == [{"type": "p", "text": "死結是指兩個以上的行程互相等待對方釋放資源。"}]
+    assert format_pages([""])[0] == {"title": None, "blocks": [], "preview": "", "raw": ""}
+
+
+def test_material_page_renders_structure_and_escapes_html(app, login):
+    store = app.extensions["store"]
+    m = store.add_material("SQL", "alice", SQL_PAGES + ["<script>alert(1)</script> 是 XSS 測試。"])
+    html = login("alice").get(f"/materials/{m.id}").get_data(as_text=True)
+    assert '<h3 class="page-title">Comparison Operators</h3>' in html
+    assert "<h4>Definition</h4>" in html and "<li>WHERE → chooses rows</li>" in html
+    assert '<ul class="num"><li>1. Matches' in html
+    assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
+    assert "原始文字" in html
