@@ -6,11 +6,12 @@
         data-busy="正在出題，請稍候…">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <label class="qcount">題數
-      <select name="n">
-        {% for c in config.QUIZ_QUESTION_CHOICES %}
-        <option value="{{ c }}" {{ "selected" if c == config.QUIZ_QUESTIONS }}>{{ c }} 題</option>
-        {% endfor %}
-      </select>
+      <input type="number" name="n" value="{{ config.QUIZ_QUESTIONS }}" min="1" max="{{ config.QUIZ_MAX_QUESTIONS }}"
+             step="1" inputmode="numeric" list="qcount-presets" required>
+      <span>題</span>
+      <datalist id="qcount-presets">
+        {% for c in config.QUIZ_QUESTION_PRESETS %}<option value="{{ c }}"></option>{% endfor %}
+      </datalist>
     </label>
     <button class="btn primary">用這份講義出題</button>
   </form>
@@ -24,6 +25,7 @@
     {% endfor %}
   </ul>
   {% endif %}
+  <p class="muted small">題數可以輸入 1–{{ config.QUIZ_MAX_QUESTIONS }}；講義內容不夠時，實際題數可能比較少。</p>
   {% if flag_on("ai_quiz") %}
   <p class="muted small" data-flag="ai_quiz">答錯時會顯示 AI 解析，並標出出自講義第幾頁。</p>
   {% endif %}

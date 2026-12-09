@@ -67,11 +67,77 @@ def tidy(text: str) -> str:
     return _CJK_GAP.sub("", text or "")
 
 
+# ---------------- 講義頁排版（只影響顯示，講義原文與出題都不變） ----------------
+_NOISE_LINE = re.compile(
+    r"^(?:\d{1,4}|\d{2,4}\s*[/.\-]\s*\d{1,2}(?:\s*[/.\-]\s*\d{1,2})?|第\s*\d+\s*頁"
+    r"|(?:page|slide|p\.?)\s*\d+(?:\s*(?:/|of)\s*\d+)?|\d+\s*/\s*\d+|\d+(?:-\d+)+)$", re.I)
+_BULLET = re.compile(r"^(?:[■□●○•◦▪▫◆◇▶►✓✔\-\*・]\s*|(\d{1,2}[.)、]|\(\d{1,2}\)|[①-⑳])\s+)")
+_ENDS_SENTENCE = re.compile(r"[。！？.!?；;:：,，、]$")
+TITLE_MAX = 60       # 第一行短於這個長度又不是句子 → 這頁的標題
+SUBHEAD_MAX = 32     # 內文中的短行（Definition、Advantages）→ 小標
+
+
+def _norm(line: str) -> str:
+    return re.sub(r"\s+", "", re.sub(r"\d+", "#", line)).lower()
+
+
+def _repeated_lines(pages: list[list[str]]) -> set[str]:
+    """頁首頁尾：在 3 頁以上出現，而且含有數字（「Chapter 6 · SQL Queries 25」）或出現在一半以上的頁。"""
+    if len(pages) < 3:
+        return set()
+    count: dict[str, int] = {}
+    for lines in pages:
+        for k in {_norm(ln) for ln in lines}:
+            count[k] = count.get(k, 0) + 1
+    return {k for k, c in count.items() if c >= 3 and ("#" in k or c >= len(pages) / 2)}
+
+
+def _is_subhead(line: str) -> bool:
+    return (len(line) <= SUBHEAD_MAX and not _ENDS_SENTENCE.search(line)
+            and not any(ch in line for ch in "=<>→←|") and len(line.split()) <= 6)
+
+
+def format_pages(pages: list[str]) -> list[dict]:
+    """把每頁擷取出來的文字整理成 標題／小標／條列／段落，並拿掉頁首頁尾、頁碼、日期。
+
+    回傳 [{"title", "blocks": [{"type": "sub"|"p"|"ul", "text" 或 "items"}], "preview", "raw"}]。
+    規則只用來顯示；判斷錯了也不會少任何內容，頁面上可以點「原始文字」看擷取結果。
+    """
+    split = [[ln.strip() for ln in tidy(p).splitlines() if ln.strip()] for p in pages]
+    repeated = _repeated_lines(split)
+    out = []
+    for raw, lines in zip(pages, split):
+        body = [ln for ln in lines if not _NOISE_LINE.match(ln) and _norm(ln) not in repeated]
+        if not body:   # 整頁都被當成頁首頁尾（例如每頁內容幾乎一樣）→ 寧可全部顯示
+            body = [ln for ln in lines if not _NOISE_LINE.match(ln)] or lines
+        title = None
+        if body and len(body[0]) <= TITLE_MAX and not _ENDS_SENTENCE.search(body[0]):
+            title, body = body[0], body[1:]
+        blocks: list[dict] = []
+        for i, ln in enumerate(body):
+            m = _BULLET.match(ln)
+            if m:
+                kind = "num" if m.group(1) else "sym"     # 「1.」編號保留原文；「■」符號拿掉
+                item = ln if kind == "num" else ln[m.end():].strip()
+                if blocks and blocks[-1]["type"] == "ul" and blocks[-1]["kind"] == kind:
+                    blocks[-1]["items"].append(item)
+                else:
+                    blocks.append({"type": "ul", "kind": kind, "items": [item]})
+            elif i + 1 < len(body) and _is_subhead(ln):
+                blocks.append({"type": "sub", "text": ln})
+            else:
+                blocks.append({"type": "p", "text": ln})
+        first = next((b.get("text") or b["items"][0] for b in blocks), "")
+        preview = " — ".join(x for x in (title, first) if x)
+        out.append({"title": title, "blocks": blocks, "preview": preview, "raw": tidy(raw)})
+    return out
+
+
 @bp.get("/materials/<int:mid>")
 @login_required
 def material(mid: int):
     m = get_material_or_abort(mid)
-    return render_template("material.html", m=m)
+    return render_template("material.html", m=m, pages=format_pages(m.pages))
 
 
 # ---------------- JSON API ----------------

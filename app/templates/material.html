@@ -3,7 +3,8 @@
 {% block content %}
 {# 講義頁：標題與出題區放最上面（講義常有幾十頁，不用捲到最底才能出題）；
    每頁一張可展開的卡片，預設只看開頭預覽。#page-N 錨點不變，AI 解析的「出自講義第 N 頁」連結會直接展開那一頁。
-   tidy：拿掉 PDF 擷取時中文字之間多出來的空白，只影響顯示。 #}
+   每頁內容由 routes.format_pages() 整理成標題／小標／條列／段落，並拿掉頁首頁尾、頁碼、日期；
+   規則判斷錯也不會少內容，「原始文字」可以看擷取的原文。只影響顯示，講義原文與出題都不變。 #}
 <section class="card material-head">
   <p class="back"><a href="{{ url_for('main.dashboard') }}">← 我的講義</a></p>
   <h1>{{ m.title }}</h1>
@@ -22,15 +23,24 @@
     <span class="muted small">點一頁展開全文</span>
   </div>
   <ol class="pages page-cards">
-  {% for p in m.pages %}
-    {% set text = p|tidy %}
+  {% for p in pages %}
     <li id="page-{{ loop.index }}">
       <details>
         <summary>
           <span class="pageno">第 {{ loop.index }} 頁</span>
-          <span class="preview">{{ text|replace("\n", " ")|truncate(90, true, "…") if text.strip() else "（這頁沒有文字）" }}</span>
+          <span class="preview">{{ p.preview|truncate(90, true, "…") if p.preview else "（這頁沒有文字）" }}</span>
         </summary>
-        <div class="page-text">{{ text }}</div>
+        <div class="page-body">
+          {% if p.title %}<h3 class="page-title">{{ p.title }}</h3>{% endif %}
+          {% for b in p.blocks %}
+            {% if b.type == "sub" %}<h4>{{ b.text }}</h4>
+            {% elif b.type == "ul" %}<ul class="{{ b.kind }}">{% for it in b["items"] %}<li>{{ it }}</li>{% endfor %}</ul>
+            {% else %}<p>{{ b.text }}</p>{% endif %}
+          {% endfor %}
+          {% if p.raw.strip() %}
+          <details class="raw"><summary>原始文字</summary><div class="page-text">{{ p.raw }}</div></details>
+          {% endif %}
+        </div>
       </details>
     </li>
   {% endfor %}
