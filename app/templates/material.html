@@ -48,7 +48,12 @@
           <div class="rule-layout"{% if ai %} hidden{% endif %}>
           {% if p.title %}<h3 class="page-title">{{ p.title }}</h3>{% endif %}
           {% for b in p.blocks %}
-            {% if b.type == "sub" %}<h4>{{ b.text }}</h4>
+            {% if b.type == "slide" %}<h3 class="slide-title">{{ b.text }}</h3>
+            {% elif b.type == "sub" %}<h4>{{ b.text }}</h4>
+            {% elif b.type == "table" %}<div class="ai-table-wrap"><table class="ai-table">
+              {% if b.header %}<thead><tr>{% for h in b.header %}<th>{{ h }}</th>{% endfor %}</tr></thead>{% endif %}
+              <tbody>{% for r in b.rows %}<tr>{% for c in r %}<td>{{ c }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+            </table></div>
             {% elif b.type == "ul" %}<ul class="{{ b.kind }}">{% for it in b["items"] %}<li>{{ it }}</li>{% endfor %}</ul>
             {% else %}<p>{{ b.text }}</p>{% endif %}
           {% endfor %}

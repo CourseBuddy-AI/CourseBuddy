@@ -4,7 +4,7 @@
 標題／段落（小標＋重點條列）／表格；結果存起來，同一頁之後再看不用重打 LLM。
 
 - 只重排、不加內容：prompt 要求只用原文；回來後每個重點、小標、表格儲存格都要能在原文找到
-  （_grounded），有一個找不到就整份不用，退回規則排版（routes.format_pages）。
+  （_grounded），找不到的那一項直接拿掉；拿掉超過三分之一就整份不用，退回規則排版（routes.format_pages）。
 - 輸出只當資料，不當 HTML：模板用 Jinja 自動跳脫顯示，模型回什麼標籤都不會被執行。
 - 成本：和 AI 出題共用 LLM 設定與每日預算（LLM_DAILY_BUDGET_USD），每人每天最多整理
   PAGE_AI_DAILY_LIMIT 頁；已經整理過的頁不算次數。
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from datetime import date
 
 import requests
@@ -27,7 +28,7 @@ bp = Blueprint("page_ai", __name__)
 
 CONFIG_DEFAULTS = {
     "PAGE_AI_DAILY_LIMIT": 50,       # 每人每天最多用 AI 整理幾頁
-    "PAGE_AI_TIMEOUT_SECONDS": 20,   # 整理一頁最多等幾秒
+    "PAGE_AI_TIMEOUT_SECONDS": 45,   # 整理一頁最多等幾秒（輸出整頁內容，比出題的 JSON 長）
 }
 MAX_INPUT_CHARS = 5000               # 一頁最多送多少字（上傳時每頁已限制 5000 字）
 MAX_SECTIONS, MAX_POINTS, MAX_ROWS, MAX_COLS, MAX_TEXT = 12, 20, 20, 6, 400
@@ -48,9 +49,9 @@ SYSTEM_PROMPT = """你是講義排版助手。使用者會給你講義「一頁�
 class PageAIError(RuntimeError):
     """不能用 AI 整理這頁。reason 給畫面顯示：not_configured / quota / budget / failed。"""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, detail: str = ""):
         super().__init__(reason)
-        self.reason = reason
+        self.reason, self.detail = reason, detail
 
 
 def store() -> dict:
@@ -65,7 +66,7 @@ def cached(material_id: int, page_no: int) -> dict | None:
 # ---------------- 檢查模型輸出 ----------------
 def _chars(text: str) -> list[str]:
     """比對用的單位：英文／數字一個詞一個單位，中文一個字一個單位。"""
-    return re.findall(r"[a-z0-9]+|[㐀-鿿]", text.lower())
+    return re.findall(r"[a-z0-9]+|[㐀-鿿]", unicodedata.normalize("NFKC", text).lower())
 
 
 def _grounded(text: str, source_units: set[str]) -> bool:
@@ -79,6 +80,8 @@ def _grounded(text: str, source_units: set[str]) -> bool:
 def _clean_str(v, limit: int = MAX_TEXT) -> str | None:
     if v is None:
         return None
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        v = str(v)                      # 表格裡的數字
     if not isinstance(v, str):
         raise ValueError("not a string")
     v = re.sub(r"\s+", " ", v).strip()
@@ -86,43 +89,52 @@ def _clean_str(v, limit: int = MAX_TEXT) -> str | None:
 
 
 def validate_layout(raw, source: str) -> dict:
-    """把模型回傳的 JSON 檢查並整理成固定格式；格式不對或有原文沒有的內容就丟 ValueError。"""
+    """把模型回傳的 JSON 檢查並整理成固定格式。
+
+    原文找不到的項目（模型自己加的內容）直接拿掉；拿掉超過三分之一、或格式不對，就丟 ValueError。
+    """
     if not isinstance(raw, dict) or not isinstance(raw.get("sections"), list):
         raise ValueError("missing sections")
     units = set(_chars(source))
-    texts: list[str] = []
-    title = _clean_str(raw.get("title"))
-    if title:
-        texts.append(title)
+    total = dropped = 0
+
+    def keep(t: str | None) -> str | None:
+        nonlocal total, dropped
+        if not t:
+            return t
+        total += 1
+        if _grounded(t, units):
+            return t
+        dropped += 1
+        return None
+
+    title = keep(_clean_str(raw.get("title")))
     sections = []
     for s in raw["sections"][:MAX_SECTIONS]:
         if not isinstance(s, dict):
             raise ValueError("section is not an object")
-        heading = _clean_str(s.get("heading"))
+        heading = keep(_clean_str(s.get("heading")))
         points = s.get("points") or []
+        if isinstance(points, str):
+            points = [points]
         if not isinstance(points, list):
             raise ValueError("points is not a list")
-        points = [p for p in (_clean_str(x) for x in points[:MAX_POINTS]) if p]
+        points = [p for p in (keep(_clean_str(x)) for x in points[:MAX_POINTS]) if p]
         table = s.get("table")
         if table is not None:
             if not (isinstance(table, dict) and isinstance(table.get("rows"), list)):
                 raise ValueError("bad table")
-            header = [_clean_str(h, 80) or "" for h in (table.get("header") or [])[:MAX_COLS]]
-            rows = [[_clean_str(c, 120) or "" for c in r[:MAX_COLS]]
+            header = [keep(_clean_str(h, 80)) or "" for h in (table.get("header") or [])[:MAX_COLS]]
+            rows = [[keep(_clean_str(c, 120)) or "" for c in r[:MAX_COLS]]
                     for r in table["rows"][:MAX_ROWS] if isinstance(r, list)]
+            rows = [r for r in rows if any(r)]
             table = {"header": header, "rows": rows} if rows else None
-            if table:
-                texts += header + [c for r in rows for c in r]
-        if heading:
-            texts.append(heading)
-        texts += points
         if heading or points or table:
             sections.append({"heading": heading, "points": points, "table": table})
     if not sections:
         raise ValueError("empty layout")
-    bad = [t for t in texts if t and not _grounded(t, units)]
-    if bad:
-        raise ValueError(f"{len(bad)} items not found in the page")
+    if dropped * 3 > total:
+        raise ValueError(f"{dropped}/{total} items not found in the page")
     return {"title": title, "sections": sections}
 
 
@@ -159,10 +171,13 @@ def organize_page(text: str, config) -> tuple[dict, dict]:
         status = getattr(getattr(e, "response", None), "status_code", None)
         err = LLMError(f"LLM request failed (status={status})", "request")
         err.usage = usage(False)
+        err.detail = ("timeout" if isinstance(e, requests.Timeout) else f"http_{status}" if status else "network")
         raise err from None
     except (KeyError, IndexError, TypeError, ValueError) as e:
         err = LLMError(f"LLM returned unusable layout: {type(e).__name__}", "format")
         err.usage = usage(False)
+        err.detail = "format"
+        err.reason_text = str(e)[:120] if isinstance(e, ValueError) else type(e).__name__
         raise err from None
     return layout, usage(True)
 
@@ -185,9 +200,11 @@ def organize(material, page_no: int) -> dict:
         layout, usage = organize_page(material.pages[page_no - 1], cfg)
     except LLMError as e:
         _record(e.usage)
-        current_app.logger.warning("page_ai failed uid=%s material=%s page=%s kind=%s",
-                                   g.user.id, material.id, page_no, e.kind)
-        raise PageAIError("failed") from None
+        detail = getattr(e, "detail", "")
+        current_app.logger.warning("page_ai failed uid=%s material=%s page=%s kind=%s detail=%s why=%s",
+                                   g.user.id, material.id, page_no, e.kind, detail,
+                                   getattr(e, "reason_text", "") or e)
+        raise PageAIError("failed", detail) from None
     _record(usage)
     store()["cache"][key] = layout
     current_app.logger.info("page_ai organized uid=%s material=%s page=%s", g.user.id, material.id, page_no)
@@ -207,6 +224,23 @@ MESSAGES = {
     "budget": "今天的 AI 預算已經用完，明天就能再用。",
     "failed": "AI 這次沒有整理成功，先顯示一般排版，可以稍後再試一次。",
 }
+# 失敗原因（不含任何金鑰或模型回應內容），讓使用者知道是要等、還是要檢查設定
+DETAILS = {
+    "timeout": "原因：AI 回應太久（逾時）。",
+    "http_429": "原因：LLM 服務暫時限流（429），等一分鐘再試。",
+    "http_401": "原因：LLM_API_KEY 無效（401），請檢查 .env。",
+    "http_403": "原因：LLM_API_KEY 沒有權限（403），請檢查 .env。",
+    "http_404": "原因：找不到模型或網址（404），請檢查 LLM_MODEL、LLM_BASE_URL。",
+    "http_400": "原因：LLM 不接受這個請求（400），請檢查 LLM_MODEL。",
+    "network": "原因：連不到 LLM 服務。",
+    "format": "原因：AI 回傳的格式不對，或加了講義沒有的內容。",
+}
+
+
+def message(e: PageAIError) -> str:
+    extra = DETAILS.get(e.detail) or (f"原因：LLM 服務錯誤（{e.detail.removeprefix('http_')}）。"
+                                      if e.detail.startswith("http_") else "")
+    return MESSAGES[e.reason] + (" " + extra if extra else "")
 
 
 # ---------------- 路由 ----------------
@@ -222,8 +256,8 @@ def organize_route(mid: int, page_no: int):
         layout = organize(m, page_no)
     except PageAIError as e:
         if wants_json:
-            return jsonify(error=e.reason, message=MESSAGES[e.reason]), 503 if e.reason == "failed" else 429
-        flash(MESSAGES[e.reason], "error")
+            return jsonify(error=e.reason, detail=e.detail, message=message(e)), 503 if e.reason == "failed" else 429
+        flash(message(e), "error")
         return redirect(url_for("main.material", mid=mid) + f"#page-{page_no}")
     if wants_json:
         return jsonify(html=render_template("_page_ai.html", ai=layout))

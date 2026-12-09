@@ -80,11 +80,29 @@ def test_validate_accepts_reorganized_text():
     {"sections": [{"heading": None, "points": ["強化學習透過獎勵與懲罰學習策略"], "table": None}]},  # 原文沒有
     {"title": "深度學習導論", "sections": [{"points": ["監督式學習"]}]},                               # 標題是編的
     {"sections": [{"table": {"header": ["方法", "說明"], "rows": [["監督式學習", "需要大量 GPU 運算"]]}}]},
-    {"sections": []}, {"title": "x"}, [], {"sections": [{"points": "監督式學習"}]},
+    {"sections": []}, {"title": "x"}, [], {"sections": [{"points": {"a": 1}}]},
 ])
 def test_validate_rejects_added_content_or_bad_shape(bad):
     with pytest.raises(ValueError):
         validate_layout(bad, PAGE1)
+
+
+def test_validate_drops_a_few_invented_items_but_keeps_the_rest():
+    raw = {"title": "第 3 週：機器學習的三種學習方式",
+           "sections": [{"heading": "監督式學習", "points": ["使用有標籤的資料", "強化學習透過獎勵學習"],
+                         "table": {"header": ["例子"], "rows": [[3]]}}]}
+    out = validate_layout(raw, PAGE1)
+    assert out["sections"][0]["points"] == ["使用有標籤的資料"]          # 原文沒有的那一點被拿掉
+    assert out["sections"][0]["table"]["rows"] == [["3"]]                # 數字儲存格轉成文字
+
+
+def test_failure_reason_is_shown(llm_app, fake_llm):
+    _, state = fake_llm
+    state["resp"] = FakeResp({}, status=429)
+    d = organize(as_user(llm_app, "alice")).get_json()
+    assert d["detail"] == "http_429" and "429" in d["message"] and "sk-" not in d["message"]
+    state["resp"] = requests.Timeout("slow")
+    assert "逾時" in organize(as_user(llm_app, "alice")).get_json()["message"]
 
 
 def test_validate_caps_sizes():

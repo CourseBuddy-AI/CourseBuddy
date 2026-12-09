@@ -206,3 +206,40 @@ def test_material_page_renders_structure_and_escapes_html(app, login):
     assert '<ul class="num"><li>1. Matches' in html
     assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
     assert "原始文字" in html
+
+
+# ---------- 一頁印兩張投影片的講義（實際上傳的 SQL 講義格式） ----------
+SLIDES_2P = [
+    "2026/11/11\n1\nDATABASE SYSTEMS · EMI\nBasic SQL (I)\n資料定義與資料操作語言入門\n"
+    "Chiu-Hung Su (蘇秋紅)\nWednesday W6,W7,W8 (13:20-16:20)\nLearning Objectives\nChapter 6 · SQL Queries 2\n"
+    "Objective 1\nUse the basic forms of the SELECT statement on \na single table.\nKey terms preview\n"
+    "Key term 中文\nprojection 投影運算\nselection (filtering) 篩選\nalias 別名\nwildcard 萬用字元",
+    "2026/11/11\n2\nChapter Contents\nChapter 6 · SQL Queries 3\n6-1 Querying a single table\n"
+    "6-2 The SELECT clause\nThe SELECT Statement\nChapter 6 · SQL Queries 4\n"
+    "SELECT retrieves rows and columns from one or more tables in the\ndatabase.",
+    "2026/11/11\n3\nComparison operators\nChapter 6 · SQL Queries 5\nUse comparison operators in WHERE.",
+]
+
+
+def test_format_pages_two_slides_per_page():
+    from app.routes import format_pages
+    p1, p2, _ = format_pages(SLIDES_2P)
+    assert p1["title"] == "DATABASE SYSTEMS · EMI"
+    types = [(b["type"], b.get("text")) for b in p1["blocks"]]
+    assert ("slide", "Learning Objectives") in types                       # 頁尾前一行 = 第二張投影片的標題
+    assert ("p", "Chiu-Hung Su (蘇秋紅)") in types                         # 封面連續短行不當小標
+    assert ("sub", "Objective 1") in types
+    assert ("p", "Use the basic forms of the SELECT statement on a single table.") in types   # 斷行接回
+    table = next(b for b in p1["blocks"] if b["type"] == "table")
+    assert table["header"] == ["Key term", "中文"] and table["rows"][0] == ["projection", "投影運算"]
+    assert not any("SQL Queries" in (b.get("text") or "") for p in (p1, p2) for b in p["blocks"])
+    assert p2["title"] == "Chapter Contents"
+    assert p2["blocks"][0] == {"type": "ul", "kind": "num", "items": ["6-1 Querying a single table", "6-2 The SELECT clause"]}
+    assert p2["blocks"][1] == {"type": "slide", "text": "The SELECT Statement"}
+
+
+def test_material_page_renders_slide_titles_and_tables(app, login):
+    app.extensions["store"].add_material("SQL", "alice", SLIDES_2P)
+    html = login("alice").get("/materials/4").get_data(as_text=True)
+    assert '<h3 class="slide-title">Learning Objectives</h3>' in html
+    assert "<th>Key term</th>" in html and "<td>投影運算</td>" in html
