@@ -293,6 +293,11 @@ code { font-size:.92em; background:#f3f4f6; border-radius:4px; padding:0 4px; }
   .guards .g-val { grid-column:2; white-space:normal; }
 }
 
+/* 示範用模擬日期（只在非 production 出現） */
+.demo-clock { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; justify-content: center;
+  padding: .4rem 1rem; font-size: .85rem; background: #f3f4f6; color: #4b5563; border-bottom: 1px solid #e5e7eb; }
+.demo-clock.on { background: #fef3c7; color: #92400e; border-bottom-color: #fcd34d; }
+.demo-clock form.inline { display: inline-flex; gap: .35rem; }
 /* ---------- 講義頁：頁卡（可展開） ---------- */
 .material-head h1 { margin:4px 0 6px; }
 .pages-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
