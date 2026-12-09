@@ -41,7 +41,8 @@ from .quiz_engine import REVIEW_OFFSETS, llm_configured, make_quiz, review_sched
 bp = Blueprint("features", __name__)
 
 CONFIG_DEFAULTS = {
-    "QUIZ_QUESTIONS": 5,          # 每次出幾題
+    "QUIZ_QUESTIONS": 5,          # 每次出幾題（預設值）
+    "QUIZ_QUESTION_CHOICES": (5, 10, 15),   # 使用者可以選的題數；上限控制 LLM 成本與回應時間
     "QUIZ_DAILY_LIMIT": 20,       # 每人每天最多出題幾次（控制 LLM 成本、防濫用）
     "LLM_BASE_URL": "",           # 空白 = OpenAI；Gemini / Groq 等 OpenAI 相容 API 填自己的網址
     "LLM_USD_PER_1K_TOKENS": 0.0006,
@@ -171,15 +172,26 @@ class QuotaExceeded(Exception):
     pass
 
 
-def create_quiz(material) -> Quiz:
+def question_count(raw) -> int:
+    """使用者選的題數：只接受 QUIZ_QUESTION_CHOICES 裡的值，其他（沒選、亂填、太大）都用預設值。"""
     cfg = current_app.config
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return cfg["QUIZ_QUESTIONS"]
+    return n if n in cfg["QUIZ_QUESTION_CHOICES"] else cfg["QUIZ_QUESTIONS"]
+
+
+def create_quiz(material, n: int | None = None) -> Quiz:
+    cfg = current_app.config
+    n = n or cfg["QUIZ_QUESTIONS"]
     key = (g.user.id, today())
     if fs().quota[key] >= cfg["QUIZ_DAILY_LIMIT"]:
         raise QuotaExceeded
     budget_left = metrics.get().cost_today("ai_quiz") <= cfg["LLM_DAILY_BUDGET_USD"]
     seed = len(fs().quizzes_of(g.user.id, material.id))   # 同一份講義再出一次，選項順序不同
     questions, source, usage = make_quiz(material.pages, cfg, seed=seed,
-                                         n=cfg["QUIZ_QUESTIONS"], budget_left=budget_left)
+                                         n=n, budget_left=budget_left)
     fs().quota[key] += 1
     if usage:      # 成功或失敗都記：失敗的呼叫一樣花錢（#35 review）
         metrics.record_llm_call(user=g.user, success=usage["success"],
@@ -340,7 +352,7 @@ def _was_wrong_before(a: Attempt) -> bool:
 def new_quiz(mid: int):
     m = get_material_or_abort(mid)
     try:
-        quiz = create_quiz(m)
+        quiz = create_quiz(m, question_count(request.form.get("n")))
     except QuotaExceeded:
         flash(f"今天的出題次數已達上限（{current_app.config['QUIZ_DAILY_LIMIT']} 次），明天就能再出題；"
               "已經出好的題目和錯題本還是可以用。", "error")
@@ -371,6 +383,34 @@ def answer_page(qid: int, qi: int):
     return render_template("features/result.html", quiz=quiz, qi=qi, q=quiz.questions[qi],
                            result=result, expl=explanation_for(quiz, qi) if show_expl else None,
                            fb=fs().feedback.get((g.user.id, qid, qi), {}), card=reminder_card())
+
+
+@bp.post("/quizzes/<int:qid>/submit")
+@login_required
+def submit_all(qid: int):
+    """整份送出：表單欄位 choice-<題號>，有作答的題目逐題用 record_answer() 記錄（和一題一題送出完全一樣，
+    錯題本、複習排程、H1／H2 指標都照常）；沒作答的題目跳過，列在結果頁上。"""
+    quiz = get_quiz_or_abort(qid)
+    picked = {i: request.form.get(f"choice-{i}") for i in range(len(quiz.questions))}
+    picked = {i: c for i, c in picked.items() if c}
+    if not picked:
+        flash("還沒有作答任何一題，選好答案後再整份送出", "error")
+        return redirect(url_for("features.quiz_page", qid=qid))
+    ai_on = enabled_for("ai_quiz", g.user)
+    rows = []
+    for i, q in enumerate(quiz.questions):
+        if i not in picked:
+            rows.append({"i": i, "q": q, "result": None, "expl": None})
+            continue
+        result = record_answer(quiz, i, picked[i])
+        expl = explanation_for(quiz, i) if (ai_on and not result["correct"]) else None
+        rows.append({"i": i, "q": q, "result": result, "expl": expl})
+    answered = [r for r in rows if r["result"]]
+    score = sum(1 for r in answered if r["result"]["correct"])
+    current_app.logger.info("quiz submitted uid=%s quiz=%s answered=%d correct=%d",
+                            g.user.id, qid, len(answered), score)
+    return render_template("features/summary.html", quiz=quiz, rows=rows, score=score,
+                           answered=len(answered), total=len(quiz.questions), card=reminder_card())
 
 
 @bp.post("/quizzes/<int:qid>/q/<int:qi>/report")
@@ -421,11 +461,43 @@ def feedback_page(qid: int, qi: int):
 @bp.get("/wrong")
 @login_required
 def wrong_book():
-    items = []
-    for w in sorted(fs().wrong_of(g.user.id), key=lambda w: (w.wrong_on, w.quiz_id, w.qi)):
+    """錯題本（題卡版）：依講義分組，每題一張卡，標出「你選的」和正確答案。
+
+    - 你選的答案：取這題最後一次答錯時選的選項。
+    - AI 解析＋頁碼：只給 ai_quiz ON 組看（和作答結果頁同一個條件），直接讀題目裡的解析，
+      不呼叫 explanation_for()，所以不會多記 explanation_shown，H2 的指標只算作答結果頁。
+    - 「該複習」篩選、第 1／3／7 天進度：只給 spaced_reminder ON 組看（OFF 組維持原本只有錯題清單），H1 不受影響。
+    - ?hide=1 測驗模式：先遮住答案，點「看答案」才展開，適合自己先想一遍再對答案。
+    """
+    user, day = g.user, today()
+    remind_on = enabled_for("spaced_reminder", user)
+    ai_on = enabled_for("ai_quiz", user)
+    hide = request.args.get("hide") == "1"
+    only_due = remind_on and request.args.get("f") == "due"
+    try:
+        only_mid = int(request.args.get("m", ""))
+    except ValueError:
+        only_mid = None
+    last_wrong = {(a.quiz_id, a.qi): a.chosen for a in fs().attempts
+                  if a.user_id == user.id and not a.correct}
+    materials = current_app.extensions["store"].materials
+    groups: dict[int, dict] = {}
+    all_items = sorted(fs().wrong_of(user.id), key=lambda w: (w.wrong_on, w.quiz_id, w.qi), reverse=True)
+    due_count = sum(1 for w in all_items if w.is_due(day)) if remind_on else 0
+    for w in all_items:
         quiz = fs().quizzes[w.quiz_id]
-        items.append((w, quiz, quiz.questions[w.qi]))
-    return render_template("features/wrong.html", items=items, card=reminder_card(), today=today())
+        m = materials.get(quiz.material_id)
+        g_ = groups.setdefault(quiz.material_id, {"id": quiz.material_id, "title": m.title if m else "（講義已刪除）",
+                                                   "items": [], "total": 0})
+        g_["total"] += 1
+        if (only_due and not w.is_due(day)) or (only_mid is not None and only_mid != quiz.material_id):
+            continue
+        q = quiz.questions[w.qi]
+        g_["items"].append({"w": w, "quiz": quiz, "q": q, "chosen": last_wrong.get((w.quiz_id, w.qi)),
+                            "due": remind_on and w.is_due(day)})
+    return render_template("features/wrong.html", groups=list(groups.values()), total=len(all_items),
+                           due_count=due_count, remind_on=remind_on, ai_on=ai_on, hide=hide,
+                           only_due=only_due, only_mid=only_mid, card=reminder_card(), today=day)
 
 
 @bp.get("/review/<int:qid>/<int:qi>")
@@ -471,8 +543,9 @@ def _public(quiz: Quiz) -> dict:
 @login_required
 def api_new_quiz(mid: int):
     m = get_material_or_abort(mid)
+    body = request.get_json(silent=True) or {}
     try:
-        quiz = create_quiz(m)
+        quiz = create_quiz(m, question_count(body.get("n", request.form.get("n"))))
     except QuotaExceeded:
         return jsonify(error="quota_exceeded", status=429,
                        limit=current_app.config["QUIZ_DAILY_LIMIT"]), 429

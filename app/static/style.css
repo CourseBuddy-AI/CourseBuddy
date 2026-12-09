@@ -53,6 +53,49 @@ h1 { font-size:22px; margin:0 0 14px; } h2 { font-size:18px; margin:0 0 12px; }
 .answer { margin:0; padding:8px 12px; border:1px solid var(--line); border-radius:8px; }
 .answer.mine span { color:var(--warn); text-decoration:line-through; }
 .answer.right strong { color:var(--ok); }
+/* ---- 錯題本（題卡版） ---- */
+.wb-head { display:flex; flex-direction:column; gap:12px; }
+.wb-title h1 { margin:0; }
+.wb-title p { margin:4px 0 0; }
+.wb-due-n { color:var(--remind); }
+.wb-filters { display:flex; flex-wrap:wrap; gap:6px; }
+.chip { display:inline-flex; align-items:center; gap:6px; padding:4px 12px; border:1px solid var(--line); border-radius:999px;
+  font-size:13px; text-decoration:none; color:var(--ink); background:#fff; }
+.chip small { color:var(--muted); font-variant-numeric:tabular-nums; }
+.chip.on { background:var(--brand); border-color:var(--brand); color:#fff; }
+.chip.on small { color:#e0e7ff; }
+.chip.mode { margin-left:auto; border-style:dashed; }
+.chip.mode.on { border-style:solid; }
+.wb-group { margin-bottom:24px; }
+.wb-gtitle { font-size:17px; margin:0 0 10px; display:flex; align-items:baseline; gap:8px; }
+.wb-gtitle a { color:var(--ink); text-decoration:none; }
+.wb-gtitle a:hover { text-decoration:underline; }
+.wb-card { background:#fff; border:1px solid var(--line); border-left:4px solid var(--warn); border-radius:12px;
+  padding:16px 20px; margin-bottom:12px; display:flex; flex-direction:column; gap:10px; }
+.wb-card.is-due { border-left-color:var(--remind); box-shadow:0 0 0 1px var(--remind-bg); }
+.wb-meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+.wb-badge { font-size:12px; padding:1px 8px; border-radius:999px; background:#f3f4f6; color:var(--muted); }
+.wb-badge.due { background:var(--remind-bg); color:var(--remind); font-weight:700; }
+.wb-q { margin:0; font-weight:600; }
+.wb-opts { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+.wb-opt { display:flex; align-items:center; gap:10px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; }
+.wb-ot { flex:1; min-width:0; }
+.wb-opt.right { border-color:var(--ok); background:var(--ok-bg); }
+.wb-opt.right .opt-key { background:var(--ok); border-color:var(--ok); color:#fff; }
+.wb-opt.picked { border-color:var(--warn); background:var(--bad-bg); }
+.wb-opt.picked .wb-ot { text-decoration:line-through; color:var(--warn); }
+.wb-opt.picked .opt-key { border-color:var(--warn); color:var(--warn); }
+.wb-flag { font-size:12px; font-weight:700; white-space:nowrap; }
+.wb-flag.ok { color:var(--ok); } .wb-flag.bad { color:var(--warn); }
+.wb-explain { margin-top:2px; }
+.wb-reveal summary { cursor:pointer; color:var(--brand); font-weight:600; font-size:14px; }
+.wb-reveal[open] summary { margin-bottom:10px; }
+.wb-reveal > * + * { margin-top:10px; }
+.wb-actions { display:flex; justify-content:flex-end; }
+@media (max-width:640px) { .wb-card { padding:14px; } .chip.mode { margin-left:0; } }
+.wb-ans { margin:0; display:flex; flex-wrap:wrap; gap:6px 16px; font-size:14px; }
+.wb-ans .mine s { color:var(--warn); }
+.wb-ans .right strong { color:var(--ok); }
 .actions { display:flex; gap:10px; margin-top:18px; }
 
 /* ai_quiz ON：AI 解析區塊 */
@@ -255,3 +298,38 @@ code { font-size:.92em; background:#f3f4f6; border-radius:4px; padding:0 4px; }
   padding: .4rem 1rem; font-size: .85rem; background: #f3f4f6; color: #4b5563; border-bottom: 1px solid #e5e7eb; }
 .demo-clock.on { background: #fef3c7; color: #92400e; border-bottom-color: #fcd34d; }
 .demo-clock form.inline { display: inline-flex; gap: .35rem; }
+/* ---------- 講義頁：頁卡（可展開） ---------- */
+.material-head h1 { margin:4px 0 6px; }
+.pages-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+.pages-head h2 { margin:0 0 8px; }
+.page-cards li { padding:0; border:1px solid var(--line); border-radius:10px; margin-bottom:8px; background:#fff; }
+.page-cards details > summary { list-style:none; cursor:pointer; display:flex; gap:12px; align-items:baseline; padding:10px 14px; }
+.page-cards details > summary::-webkit-details-marker { display:none; }
+.page-cards details > summary::after { content:"展開"; margin-left:auto; font-size:12px; color:var(--muted); flex:none; }
+.page-cards details[open] > summary::after { content:"收合"; }
+.page-cards details[open] > summary .preview { display:none; }
+.page-cards .pageno { flex:none; }
+.page-cards .preview { color:var(--muted); font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.page-cards .page-text { white-space:pre-line; line-height:1.75; padding:0 16px 14px; overflow-wrap:anywhere; }
+.page-cards li:target { padding-left:0; }
+
+/* ---------- 出題：題數 ---------- */
+.qcount { display:inline-flex; align-items:center; gap:6px; margin-right:8px; font-size:14px; color:var(--muted); }
+.qcount select { padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:#fff; font:inherit; color:var(--ink); }
+
+/* ---------- 測驗：整份送出 ---------- */
+.submit-all { position:sticky; bottom:12px; display:flex; align-items:center; justify-content:space-between; gap:12px;
+  margin-top:16px; padding:12px 16px; border:1px solid var(--line); border-radius:12px; background:#fff;
+  box-shadow:0 4px 16px rgba(0,0,0,.06); }
+.submit-all p { margin:0; }
+
+/* ---------- 整份送出的結果 ---------- */
+.summary .score h1 { margin:6px 0 4px; }
+.summary-list { list-style:none; padding:0; margin:16px 0; }
+.sum-item { border:1px solid var(--line); border-left-width:4px; border-radius:10px; padding:12px 16px; margin-bottom:10px; }
+.sum-item.ok { border-left-color:var(--ok); } .sum-item.bad { border-left-color:var(--warn); } .sum-item.skip { border-left-color:var(--line); }
+.sum-item .qtext { margin:0 0 8px; }
+.sum-item .answer { margin-top:6px; }
+.tag.ok { background:var(--ok-bg); color:var(--ok); } .tag.bad { background:var(--bad-bg); color:var(--warn); }
+.explain.compact { margin-top:8px; padding:10px 14px; } .explain.compact p { margin:0 0 6px; }
+.answer.mine .tag { text-decoration:none; color:var(--warn); }

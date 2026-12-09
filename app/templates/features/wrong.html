@@ -1,21 +1,30 @@
 {% extends "base.html" %}
 {% block title %}錯題本{% endblock %}
 {% block content %}
+{# 錯題本（題卡版）。資料：features.wrong_book()。
+   flag 分組規則跟其他頁一樣：AI 解析只給 ai_quiz ON；該複習／複習進度只給 spaced_reminder ON。 #}
 {% include "features/reminder_card.html" with context %}
+{% set base_args = {'hide': '1'} if hide else {} %}
+<section class="card wb-head">
+  <div class="wb-title">
+    <h1>錯題本</h1>
+    <p class="muted small">共 {{ total }} 題{% if remind_on and due_count %}，今天有 <strong class="wb-due-n">{{ due_count }}</strong> 題該複習{% endif %}。答錯的題會自動收進來，複習答對就算完成一次。</p>
+  </div>
+  {% if total %}
+  <nav class="wb-filters" aria-label="篩選錯題">
+    <a class="chip{{ ' on' if not only_due and only_mid is none }}" href="{{ url_for('features.wrong_book', **base_args) }}">全部 <small>{{ total }}</small></a>
+    {% if remind_on %}<a class="chip{{ ' on' if only_due }}" href="{{ url_for('features.wrong_book', f='due', **base_args) }}">該複習 <small>{{ due_count }}</small></a>{% endif %}
+    {% for grp in groups %}
+    <a class="chip{{ ' on' if only_mid == grp.id }}" href="{{ url_for('features.wrong_book', m=grp.id, **base_args) }}">{{ grp.title }} <small>{{ grp.total }}</small></a>
+    {% endfor %}
+    {% set mode_args = dict(request.args) %}{% set _ = mode_args.pop('hide', none) %}
+    <a class="chip mode{{ ' on' if hide }}" href="{{ url_for('features.wrong_book', **(mode_args if hide else dict(mode_args, hide='1'))) }}">{{ '✓ 測驗模式：答案已遮住' if hide else '測驗模式（先遮答案）' }}</a>
+  </nav>
+  {% endif %}
+</section>
+
+{% if not total %}
 <section class="card">
-  <h1>錯題本</h1>
-  <ul class="materials">
-  {% for w, quiz, q in items %}
-    <li>
-      <span>{{ q.question }}</span>
-      <span>
-        {% if flag_on("spaced_reminder") %}<span class="tag gray" data-flag="spaced_reminder">下次複習 {{ w.next_due() }}</span>{% endif %}
-        <a class="btn small" href="{{ url_for('features.quiz_page', qid=quiz.id, q=w.qi) }}">重做</a>
-      </span>
-    </li>
-  {% endfor %}
-  </ul>
-  {% if not items %}
   {# 空白狀態（#34）：說明為什麼是空的＋下一步 #}
   <div class="empty">
     <span class="empty-icon" aria-hidden="true">✓</span>
@@ -23,6 +32,71 @@
     <p class="muted small">做練習題時答錯的題目會自動收進來，之後可以在這裡重做。</p>
     <a class="btn primary" href="{{ url_for('main.dashboard') }}">去我的講義出題</a>
   </div>
-  {% endif %}
 </section>
+{% endif %}
+
+{% for grp in groups if grp["items"] %}
+<section class="wb-group">
+  <h2 class="wb-gtitle"><a href="{{ url_for('main.material', mid=grp.id) }}">{{ grp.title }}</a> <span class="muted small">{{ grp["items"]|length }} 題</span></h2>
+  {% for it in grp["items"] %}
+  {% set q, w = it.q, it.w %}
+  <article class="wb-card{{ ' is-due' if it.due }}" id="w-{{ w.quiz_id }}-{{ w.qi }}">
+    <header class="wb-meta">
+      <span class="muted small">{{ w.wrong_on.month }}/{{ w.wrong_on.day }} 答錯</span>
+      {% if remind_on %}
+        {% if it.due %}<span class="wb-badge due">該複習了</span>
+        {% else %}<span class="wb-badge">下次複習 {{ w.next_due().month }}/{{ w.next_due().day }}</span>{% endif %}
+        <span class="stages" aria-label="第 {{ w.stage + 1 }} 次複習，共 {{ review_offsets|length }} 次">
+        {% for d in review_offsets %}<span class="stage{{ ' done' if loop.index0 < w.stage }}{{ ' now' if loop.index0 == w.stage }}">第 {{ d }} 天</span>{% endfor %}
+        </span>
+      {% endif %}
+    </header>
+    <p class="wb-q">{{ q.question }}</p>
+
+    {% macro opts(marked) %}
+    <ol class="wb-opts">
+      {% for o in q.options %}
+      {% set right = marked and o == q.answer %}{% set picked = marked and o == it.chosen %}
+      <li class="wb-opt{{ ' right' if right }}{{ ' picked' if picked }}">
+        <span class="opt-key" aria-hidden="true">{{ "ABCDEFGH"[loop.index0] }}</span>
+        <span class="wb-ot">{{ o }}</span>
+        {% if right %}<span class="wb-flag ok">正確答案</span>{% elif picked %}<span class="wb-flag bad">你選的</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% endmacro %}
+
+    {% macro reveal() %}
+      {% if ai_on and q.explanation %}
+      <section class="explain wb-explain" data-flag="ai_quiz">
+        <div class="explain-head"><h3>AI 解析</h3><span class="beta">Beta</span></div>
+        <p>{{ q.explanation }}</p>
+        {% if q.page %}<a class="source" href="{{ url_for('main.material', mid=it.quiz.material_id) }}#page-{{ q.page }}">出自講義第 {{ q.page }} 頁<span aria-hidden="true"> →</span></a>{% endif %}
+      </section>
+      {% endif %}
+    {% endmacro %}
+
+    {% if hide %}
+      {{ opts(false) }}
+      <details class="wb-reveal"><summary>看答案</summary>
+        <p class="wb-ans">{% if it.chosen %}<span class="mine">你選的 <s>{{ it.chosen }}</s></span>{% endif %}<span class="right">正確答案 <strong>{{ q.answer }}</strong></span></p>
+        {{ reveal() }}
+      </details>
+    {% else %}
+      {{ opts(true) }}{{ reveal() }}
+    {% endif %}
+
+    <footer class="wb-actions">
+      {% if it.due %}
+      <a class="btn small primary" href="{{ url_for('features.review_click', qid=w.quiz_id, qi=w.qi) }}">第 {{ w.stage + 1 }} 次複習：重做這題</a>
+      {% else %}
+      <a class="btn small" href="{{ url_for('features.quiz_page', qid=w.quiz_id, q=w.qi) }}">重做</a>
+      {% endif %}
+    </footer>
+  </article>
+  {% endfor %}
+</section>
+{% else %}
+{% if total %}<section class="card"><p class="muted">{{ '今天沒有該複習的題目。' if only_due else '這個篩選沒有錯題。' }} <a href="{{ url_for('features.wrong_book') }}">看全部錯題</a></p></section>{% endif %}
+{% endfor %}
 {% endblock %}

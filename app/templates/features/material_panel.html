@@ -5,6 +5,13 @@
   <form method="post" action="{{ url_for('features.new_quiz', mid=m.id) }}" class="inline"
         data-busy="正在出題，請稍候…">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label class="qcount">題數
+      <select name="n">
+        {% for c in config.QUIZ_QUESTION_CHOICES %}
+        <option value="{{ c }}" {{ "selected" if c == config.QUIZ_QUESTIONS }}>{{ c }} 題</option>
+        {% endfor %}
+      </select>
+    </label>
     <button class="btn primary">用這份講義出題</button>
   </form>
   <a class="btn" href="{{ url_for('features.wrong_book') }}">錯題本</a>

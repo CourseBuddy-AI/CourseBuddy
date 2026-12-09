@@ -9,7 +9,7 @@
     <h1>練習題</h1>
     <span class="tag {{ 'ai' if quiz.source == 'llm' else 'gray' }}">{{ '由 AI 出題' if quiz.source == 'llm' else '規則式題目（尚未設定 LLM）' }}</span>
   </div>
-  <p class="muted small">共 {{ quiz.questions|length }} 題，一題一題送出，送出後馬上知道對錯。
+  <p class="muted small">共 {{ quiz.questions|length }} 題。可以每題按「送出」馬上知道對錯，也可以全部作答後在最下面「整份送出」。
     {% if items|length < quiz.questions|length %}<a href="{{ url_for('features.quiz_page', qid=quiz.id) }}">看全部題目</a>{% endif %}</p>
   {% for i, q in items %}
   <form method="post" action="{{ url_for('features.answer_page', qid=quiz.id, qi=i) }}" class="question" id="q-{{ i }}"
@@ -29,6 +29,16 @@
     <button class="btn primary small">送出</button>
   </form>
   {% endfor %}
+  {# 整份送出：quiz.js 把每題選的答案收成 choice-<題號> 一起送出；沒有 JS 時這個區塊不顯示，照樣可以一題一題送出。 #}
+  {% if items|length > 1 %}
+  <form method="post" action="{{ url_for('features.submit_all', qid=quiz.id) }}" id="submit-all"
+        class="submit-all" data-total="{{ items|length }}" hidden data-busy="批改中…">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <p class="small" data-progress role="status">已作答 0 / {{ items|length }} 題</p>
+    <button class="btn primary">整份送出</button>
+  </form>
+  {% endif %}
 </section>
+<script src="{{ url_for('static', filename='quiz.js') }}" defer></script>
 {% include "features/reminder_card.html" with context %}
 {% endblock %}
