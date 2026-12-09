@@ -53,6 +53,49 @@ h1 { font-size:22px; margin:0 0 14px; } h2 { font-size:18px; margin:0 0 12px; }
 .answer { margin:0; padding:8px 12px; border:1px solid var(--line); border-radius:8px; }
 .answer.mine span { color:var(--warn); text-decoration:line-through; }
 .answer.right strong { color:var(--ok); }
+/* ---- 錯題本（題卡版） ---- */
+.wb-head { display:flex; flex-direction:column; gap:12px; }
+.wb-title h1 { margin:0; }
+.wb-title p { margin:4px 0 0; }
+.wb-due-n { color:var(--remind); }
+.wb-filters { display:flex; flex-wrap:wrap; gap:6px; }
+.chip { display:inline-flex; align-items:center; gap:6px; padding:4px 12px; border:1px solid var(--line); border-radius:999px;
+  font-size:13px; text-decoration:none; color:var(--ink); background:#fff; }
+.chip small { color:var(--muted); font-variant-numeric:tabular-nums; }
+.chip.on { background:var(--brand); border-color:var(--brand); color:#fff; }
+.chip.on small { color:#e0e7ff; }
+.chip.mode { margin-left:auto; border-style:dashed; }
+.chip.mode.on { border-style:solid; }
+.wb-group { margin-bottom:24px; }
+.wb-gtitle { font-size:17px; margin:0 0 10px; display:flex; align-items:baseline; gap:8px; }
+.wb-gtitle a { color:var(--ink); text-decoration:none; }
+.wb-gtitle a:hover { text-decoration:underline; }
+.wb-card { background:#fff; border:1px solid var(--line); border-left:4px solid var(--warn); border-radius:12px;
+  padding:16px 20px; margin-bottom:12px; display:flex; flex-direction:column; gap:10px; }
+.wb-card.is-due { border-left-color:var(--remind); box-shadow:0 0 0 1px var(--remind-bg); }
+.wb-meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+.wb-badge { font-size:12px; padding:1px 8px; border-radius:999px; background:#f3f4f6; color:var(--muted); }
+.wb-badge.due { background:var(--remind-bg); color:var(--remind); font-weight:700; }
+.wb-q { margin:0; font-weight:600; }
+.wb-opts { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+.wb-opt { display:flex; align-items:center; gap:10px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; }
+.wb-ot { flex:1; min-width:0; }
+.wb-opt.right { border-color:var(--ok); background:var(--ok-bg); }
+.wb-opt.right .opt-key { background:var(--ok); border-color:var(--ok); color:#fff; }
+.wb-opt.picked { border-color:var(--warn); background:var(--bad-bg); }
+.wb-opt.picked .wb-ot { text-decoration:line-through; color:var(--warn); }
+.wb-opt.picked .opt-key { border-color:var(--warn); color:var(--warn); }
+.wb-flag { font-size:12px; font-weight:700; white-space:nowrap; }
+.wb-flag.ok { color:var(--ok); } .wb-flag.bad { color:var(--warn); }
+.wb-explain { margin-top:2px; }
+.wb-reveal summary { cursor:pointer; color:var(--brand); font-weight:600; font-size:14px; }
+.wb-reveal[open] summary { margin-bottom:10px; }
+.wb-reveal > * + * { margin-top:10px; }
+.wb-actions { display:flex; justify-content:flex-end; }
+@media (max-width:640px) { .wb-card { padding:14px; } .chip.mode { margin-left:0; } }
+.wb-ans { margin:0; display:flex; flex-wrap:wrap; gap:6px 16px; font-size:14px; }
+.wb-ans .mine s { color:var(--warn); }
+.wb-ans .right strong { color:var(--ok); }
 .actions { display:flex; gap:10px; margin-top:18px; }
 
 /* ai_quiz ON：AI 解析區塊 */
