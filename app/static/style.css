@@ -298,6 +298,32 @@ code { font-size:.92em; background:#f3f4f6; border-radius:4px; padding:0 4px; }
   padding: .4rem 1rem; font-size: .85rem; background: #f3f4f6; color: #4b5563; border-bottom: 1px solid #e5e7eb; }
 .demo-clock.on { background: #fef3c7; color: #92400e; border-bottom-color: #fcd34d; }
 .demo-clock form.inline { display: inline-flex; gap: .35rem; }
+/* ---------- 弱點地圖（features/weak_map.html） ---------- */
+.weakmap .wm-head h2 { margin:0 0 4px; }
+.weakmap .wm-head p { margin:0 0 12px; }
+.wm-grid { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(44px, 1fr)); gap:6px; }
+.wm-cell { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; height:44px;
+  border-radius:8px; border:1px solid var(--line); text-decoration:none; color:var(--ink); font-variant-numeric:tabular-nums; }
+.wm-no { font-weight:700; font-size:14px; line-height:1.1; }
+.wm-x { font-size:11px; line-height:1.1; }
+.lv-none { background:#fff; border-style:dashed; color:var(--muted); }
+.lv-ok { background:var(--ok-bg); border-color:transparent; color:var(--ok); }
+.lv-1 { background:#fde8e4; border-color:transparent; color:#b4432f; }
+.lv-2 { background:#f6b8ab; border-color:transparent; color:#8f2a17; }
+.lv-3 { background:#d9462c; border-color:transparent; color:#fff; }
+.wm-cell:hover { outline:2px solid var(--brand); outline-offset:1px; }
+.wm-legend { display:flex; flex-wrap:wrap; gap:4px 14px; margin:10px 0 0; }
+.wm-legend i { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:4px; vertical-align:-1px; border:1px solid var(--line); }
+.wm-legend i.lv-none { border-style:dashed; }
+.wm-sub { font-size:15px; margin:16px 0 8px; }
+.wm-weak { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.wm-weak li { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; }
+.wm-rank { width:24px; height:24px; border-radius:50%; background:#d9462c; color:#fff; font-weight:700; font-size:13px;
+  display:inline-flex; align-items:center; justify-content:center; flex:none; }
+.wm-what { flex:1; min-width:10em; display:flex; flex-direction:column; }
+.wm-good { margin:12px 0 0; color:var(--ok); }
+.weak-badge { flex:none; font-size:11px; font-weight:700; padding:1px 7px; border-radius:999px; }
+
 /* ---------- 講義頁：頁卡（可展開） ---------- */
 .material-head h1 { margin:4px 0 6px; }
 .pages-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
