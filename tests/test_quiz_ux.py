@@ -255,11 +255,11 @@ def test_llm_quiz_reads_whole_long_material(monkeypatch):
         sent["doc"] = json["messages"][1]["content"]
         raise requests.ConnectionError("stop here")
     monkeypatch.setattr(requests, "post", fake_post)
-    pages = [f"Topic {i}: " + "SQL text " * 70 for i in range(1, 42)]       # 41 頁、每頁約 650 字，共約 27,000 字
+    pages = [f"Topic {i}: " + "SQL text " * 550 for i in range(1, 51)]      # 上傳上限：50 頁 × 每頁約 5,000 字
     cfg = {"LLM_API_KEY": "k", "LLM_MODEL": "m"}
     with pytest.raises(LLMError):
         _llm_once(pages, cfg, 5, 10)
-    assert "[第 41 頁]" in sent["doc"] and "Topic 41:" in sent["doc"]
+    assert "[第 50 頁]" in sent["doc"] and "Topic 50:" in sent["doc"]       # 不另外截斷
     with pytest.raises(LLMError):
         _llm_once(pages, {**cfg, "LLM_MAX_INPUT_CHARS": 12_000}, 5, 10)    # config 可以調回去
-    assert "[第 41 頁]" not in sent["doc"]
+    assert "[第 50 頁]" not in sent["doc"]

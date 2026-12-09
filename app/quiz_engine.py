@@ -30,7 +30,7 @@ import requests
 log = logging.getLogger(__name__)
 
 REVIEW_OFFSETS = (1, 3, 7)  # 間隔重複：答錯後第 1、3、7 天
-LLM_MAX_INPUT_CHARS = 40_000   # 約 40 頁投影片；原本 12,000 字只讀得到長講義的前三分之一。config 可覆蓋
+LLM_MAX_INPUT_CHARS = None   # 不另外限制：整份講義都送（上傳時已限制 50 頁 × 每頁 5,000 字）。config 可以設數字
 LLM_TIMEOUT = 30              # 一次出題最多等幾秒（含重試）；config 的 LLM_TIMEOUT_SECONDS 可以覆蓋
 LLM_RETRY_MIN_SECONDS = 5     # 剩下的時間少於這個就不重試，直接退回規則式題目
 MAX_Q_LEN, MAX_OPT_LEN, MAX_EXPL_LEN = 300, 150, 500
@@ -251,14 +251,20 @@ def llm_configured(config) -> bool:
 FORGED_PAGE_MARKER = re.compile(r"[\[［【]\s*第\s*\d+\s*頁\s*[\]］】]")
 
 
-def build_document(pages: list[str], limit: int = LLM_MAX_INPUT_CHARS) -> str:
-    """把各頁組成送給 LLM 的文字。拿掉偽造的 <document> 標籤與偽造的頁碼標記，並限制總長度。"""
+def _input_limit(config) -> int | None:
+    """config 的 LLM_MAX_INPUT_CHARS：沒設或設 0 → 不限制；設數字 → 最多送這麼多字。"""
+    v = config.get("LLM_MAX_INPUT_CHARS", LLM_MAX_INPUT_CHARS)
+    return int(v) if v else None
+
+
+def build_document(pages: list[str], limit: int | None = LLM_MAX_INPUT_CHARS) -> str:
+    """把各頁組成送給 LLM 的文字。拿掉偽造的 <document> 標籤與偽造的頁碼標記；limit 有給才限制總長度。"""
     parts, total = [], 0
     for i, text in enumerate(pages, start=1):
         text = re.sub(r"</?\s*document\s*>", " ", text, flags=re.I)
         text = FORGED_PAGE_MARKER.sub(" ", text)    # 講義不能假冒「[第 N 頁]」改變頁碼（含全形括號）
         chunk = f"[第 {i} 頁]\n{text}\n"
-        if total + len(chunk) > limit:
+        if limit is not None and total + len(chunk) > limit:
             parts.append(chunk[: max(0, limit - total)])
             break
         parts.append(chunk)
@@ -331,7 +337,7 @@ def _llm_once(pages: list[str], config, n: int, timeout: float) -> tuple[list[di
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT.format(n=n)},
             {"role": "user", "content": build_document(
-                pages, limit=int(config.get("LLM_MAX_INPUT_CHARS") or LLM_MAX_INPUT_CHARS))},
+                pages, limit=_input_limit(config))},
         ],
         "temperature": 0.3,
         "response_format": {"type": "json_object"},

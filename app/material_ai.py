@@ -7,7 +7,7 @@
 - 只整理、不加內容：prompt 要求只用講義裡的內容；回來後每個重點、小標、表格儲存格都要能在講義找到
   （_grounded），找不到的那一項拿掉；拿掉超過三分之一就整份不用，畫面維持各頁的規則排版。
 - 送出前先用 routes.format_pages 拿掉頁首頁尾、頁碼，再用 quiz_engine.build_document 加上頁碼標記
-  （講義不能偽造頁碼）；太長只送前 MATERIAL_AI_MAX_CHARS 字，畫面會說只整理到第幾頁。
+  （講義不能偽造頁碼）；整份都送，有設 MATERIAL_AI_MAX_CHARS 才截斷，畫面會說只整理到第幾頁。
 - 輸出只當資料，不當 HTML：模板用 Jinja 自動跳脫。
 - 成本：和 AI 出題共用 LLM 設定與每日預算（LLM_DAILY_BUDGET_USD），每人每天最多整理
   MATERIAL_AI_DAILY_LIMIT 份；已經整理過的講義不算次數。
@@ -32,7 +32,7 @@ bp = Blueprint("material_ai", __name__)
 CONFIG_DEFAULTS = {
     "MATERIAL_AI_DAILY_LIMIT": 10,       # 每人每天最多用 AI 整理幾份講義
     "MATERIAL_AI_TIMEOUT_SECONDS": 90,   # 整份講義輸出較長，最多等幾秒
-    "MATERIAL_AI_MAX_CHARS": 40_000,     # 最多送多少字（約 40 頁投影片）
+    "MATERIAL_AI_MAX_CHARS": None,       # 不另外限制，整份都送（上傳時已限制 50 頁 × 每頁 5,000 字）；可以設數字
 }
 MAX_SECTIONS, MAX_POINTS, MAX_ROWS, MAX_COLS, MAX_TEXT, MAX_OVERVIEW = 15, 10, 30, 4, 400, 4
 
@@ -176,7 +176,7 @@ def validate_summary(raw, source: str, n_pages: int) -> dict:
 def summarize(pages: list[str], config) -> tuple[dict, dict]:
     """把整份講義送給 LLM 整理。回傳 (整理結果, usage)；失敗丟 LLMError（usage、detail 掛在例外上）。"""
     base = (config.get("LLM_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
-    limit = int(config.get("MATERIAL_AI_MAX_CHARS") or 40_000)
+    limit = int(config["MATERIAL_AI_MAX_CHARS"]) if config.get("MATERIAL_AI_MAX_CHARS") else None
     doc = build_document(clean_pages(pages), limit=limit)
     covered = max((int(n) for n in re.findall(r"\[第 (\d+) 頁\]", doc)), default=0)
     body = {
