@@ -347,8 +347,8 @@ code { font-size:.92em; background:#f3f4f6; border-radius:4px; padding:0 4px; }
 .page-body details.raw .page-text { padding:8px 0 0; font-size:13px; color:var(--muted); white-space:pre-line; }
 .page-body ul.num { list-style:none; padding-left:4px; }
 
-/* 講義頁「用 AI 整理這頁」 */
-.page-ai-form { display:flex; align-items:center; gap:10px; margin:6px 0 10px; }
+/* 講義頁「AI 重點整理」 */
+.material-ai-form { display:flex; align-items:center; gap:10px; margin:6px 0 10px; }
 .btn-ai-organize { font-size:13px; padding:5px 12px; border-radius:999px; border:1px solid var(--ai); background:transparent; color:var(--ai); cursor:pointer; }
 .btn-ai-organize:disabled { opacity:.5; cursor:wait; }
 .ai-badge { display:flex; align-items:center; gap:8px; margin:4px 0 8px; }
@@ -359,3 +359,13 @@ code { font-size:.92em; background:#f3f4f6; border-radius:4px; padding:0 4px; }
 .ai-table th { background:rgba(0,0,0,.03); }
 .page-body .slide-title { font-size:16px; margin:22px 0 8px; padding-top:14px; border-top:1px solid var(--line); }
 .page-body .page-title + .slide-title, .page-body .slide-title:first-child { border-top:0; padding-top:0; margin-top:6px; }
+.ai-summary .ai-title { font-size:18px; margin:4px 0 8px; }
+.ai-overview { background:rgba(124,58,237,.06); border-radius:10px; padding:10px 14px; margin:6px 0 14px; line-height:1.7; }
+.ai-overview p { margin:2px 0; }
+.ai-section { padding:10px 0; border-top:1px solid var(--line); line-height:1.7; }
+.ai-section-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
+.ai-section h4 { font-size:15px; margin:0; color:var(--ai); }
+.ai-pages { font-size:12px; color:var(--muted); }
+.ai-pages a { color:var(--muted); }
+.ai-section ul { margin:4px 0 4px; padding-left:22px; }
+.ai-section li { padding:2px 0; border:0; margin:0; background:none; }

@@ -5,7 +5,7 @@
    每頁一張可展開的卡片，預設只看開頭預覽。#page-N 錨點不變，AI 解析的「出自講義第 N 頁」連結會直接展開那一頁。
    每頁內容由 routes.format_pages() 整理成標題／小標／條列／段落，並拿掉頁首頁尾、頁碼、日期；
    規則判斷錯也不會少內容，「原始文字」可以看擷取的原文。只影響顯示，講義原文與出題都不變。
-   有設定 LLM 時每頁多一個「用 AI 整理這頁」（app/page_ai.py）：整理過的頁改顯示 AI 版面並標「AI 整理」，規則排版藏起來。 #}
+   有設定 LLM 時多一張「AI 重點整理」卡片（app/material_ai.py）：把整份講義依主題整理，每段可點回原頁。 #}
 <section class="card material-head">
   <p class="back"><a href="{{ url_for('main.dashboard') }}">← 我的講義</a></p>
   <h1>{{ m.title }}</h1>
@@ -17,6 +17,24 @@
 {# ↓ 張：兩個功能的 ON / OFF 區塊放這裡（作答、ai_quiz 解析、spaced_reminder 提醒）。
      畫面上藏起來只是 UX，伺服器端還有 feature_required 擋 API。 #}
 {% block features %}{% include "features/material_panel.html" ignore missing %}{% endblock %}
+
+{% set ai = material_ai_cached(m.id) %}
+{% if ai or material_ai_available() %}
+<section class="card ai-summary" id="ai-summary">
+  <div class="pages-head">
+    <h2>AI 重點整理</h2>
+    {% if not ai %}<span class="muted small">把整份講義依主題整理成一份複習重點</span>{% endif %}
+  </div>
+  <div class="ai-layout"{% if not ai %} hidden{% endif %}>{% if ai %}{% include "_material_ai.html" %}{% endif %}</div>
+  {% if not ai %}
+  <form class="material-ai-form" method="post" action="{{ url_for('material_ai.summary_route', mid=m.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button type="submit" class="btn-ai-organize">✨ 用 AI 整理整份講義</button>
+    <span class="page-ai-status muted small" aria-live="polite"></span>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
 
 <section class="card">
   <div class="pages-head">
@@ -32,20 +50,7 @@
           <span class="preview">{{ p.preview|truncate(90, true, "…") if p.preview else "（這頁沒有文字）" }}</span>
         </summary>
         <div class="page-body">
-          {% set ai = page_ai_cached(m.id, loop.index) %}
-          {% if ai %}
-          <div class="ai-layout">{% include "_page_ai.html" %}</div>
-          {% else %}
-          <div class="ai-layout" hidden></div>
-          {% if page_ai_available() and p.raw.strip() %}
-          <form class="page-ai-form" method="post" action="{{ url_for('page_ai.organize_route', mid=m.id, page_no=loop.index) }}">
-            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-            <button type="submit" class="btn-ai-organize">✨ 用 AI 整理這頁</button>
-            <span class="page-ai-status muted small" aria-live="polite"></span>
-          </form>
-          {% endif %}
-          {% endif %}
-          <div class="rule-layout"{% if ai %} hidden{% endif %}>
+          <div class="rule-layout">
           {% if p.title %}<h3 class="page-title">{{ p.title }}</h3>{% endif %}
           {% for b in p.blocks %}
             {% if b.type == "slide" %}<h3 class="slide-title">{{ b.text }}</h3>
