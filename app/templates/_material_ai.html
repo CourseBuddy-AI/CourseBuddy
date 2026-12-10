@@ -1,0 +1,22 @@
+{# 整份講義的 AI 重點整理（app/material_ai.py）。內容全部經 Jinja 自動跳脫，模型輸出不會被當 HTML。 #}
+<p class="ai-badge"><span class="tag-ai">AI 整理</span><span class="muted small">依主題整理整份講義，只用講義內容；點頁碼可以對照原文。</span></p>
+{% if ai.covered_pages and ai.covered_pages < ai.total_pages %}
+<p class="muted small">講義太長，這次只整理到第 {{ ai.covered_pages }} 頁（共 {{ ai.total_pages }} 頁）。</p>
+{% endif %}
+{% if ai.title %}<h3 class="ai-title">{{ ai.title }}</h3>{% endif %}
+{% if ai.overview %}<div class="ai-overview">{% for o in ai.overview %}<p>{{ o }}</p>{% endfor %}</div>{% endif %}
+{% for s in ai.sections %}
+<section class="ai-section">
+  <div class="ai-section-head">
+    {% if s.heading %}<h4>{{ s.heading }}</h4>{% endif %}
+    {% if s.pages %}<span class="ai-pages">出自 {% for p in s.pages %}<a href="#page-{{ p }}">第 {{ p }} 頁</a>{% if not loop.last %}、{% endif %}{% endfor %}</span>{% endif %}
+  </div>
+  {% if s.points %}<ul class="sym">{% for pt in s.points %}<li>{{ pt }}</li>{% endfor %}</ul>{% endif %}
+  {% if s.table %}
+  <div class="ai-table-wrap"><table class="ai-table">
+    {% if s.table.header %}<thead><tr>{% for h in s.table.header %}<th>{{ h }}</th>{% endfor %}</tr></thead>{% endif %}
+    <tbody>{% for r in s.table.rows %}<tr>{% for c in r %}<td>{{ c }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+</section>
+{% endfor %}

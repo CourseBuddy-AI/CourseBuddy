@@ -71,10 +71,17 @@ def tidy(text: str) -> str:
 _NOISE_LINE = re.compile(
     r"^(?:\d{1,4}|\d{2,4}\s*[/.\-]\s*\d{1,2}(?:\s*[/.\-]\s*\d{1,2})?|第\s*\d+\s*頁"
     r"|(?:page|slide|p\.?)\s*\d+(?:\s*(?:/|of)\s*\d+)?|\d+\s*/\s*\d+|\d+(?:-\d+)+)$", re.I)
-_BULLET = re.compile(r"^(?:[■□●○•◦▪▫◆◇▶►✓✔\-\*・]\s*|(\d{1,2}[.)、]|\(\d{1,2}\)|[①-⑳])\s+)")
+_BULLET = re.compile(r"^(?:[■□●○•◦▪▫◆◇▶►✓✔\-\*・]\s*"
+                     r"|(\d{1,2}[.)、]|\(\d{1,2}\)|[①-⑳]|\d{1,2}[-.]\d{1,2}(?![-.\d]))\s+)")   # 6-1、6.2 章節編號也算編號
 _ENDS_SENTENCE = re.compile(r"[。！？.!?；;:：,，、]$")
+# 中英對照的術語表一列：「projection 投影運算」「selection (filtering) 篩選」「Key term 中文」
+_TERM_ROW = re.compile(r"^([A-Za-z][A-Za-z0-9 ()\-/'’.,&+]*?[A-Za-z0-9)])\s+([\u3400-\u9fff][^A-Za-z]{0,30})$")
+_TERM_HEADERS = {"中文", "中文名稱", "中譯", "說明", "意義"}
+_CJK_END = re.compile(r"[\u3400-\u9fff]$")
+_CJK_START = re.compile(r"^[\u3400-\u9fff]")
 TITLE_MAX = 60       # 第一行短於這個長度又不是句子 → 這頁的標題
 SUBHEAD_MAX = 32     # 內文中的短行（Definition、Advantages）→ 小標
+TABLE_MIN_ROWS = 3   # 連續幾列中英對照才當成表格
 
 
 def _norm(line: str) -> str:
@@ -97,37 +104,109 @@ def _is_subhead(line: str) -> bool:
             and not any(ch in line for ch in "=<>→←|") and len(line.split()) <= 6)
 
 
-def format_pages(pages: list[str]) -> list[dict]:
-    """把每頁擷取出來的文字整理成 標題／小標／條列／段落，並拿掉頁首頁尾、頁碼、日期。
+def _continues(cur: str, nxt: str) -> bool:
+    """PDF 把一句話斷成兩行：上一行夠長、沒有句尾標點，下一行接著寫（英文小寫開頭／中文接中文）。"""
+    if _BULLET.match(nxt) or _TERM_ROW.match(cur) or re.search(r"[。！？.!?；;]$", cur):
+        return False
+    if len(cur) >= 30 and not _CJK_END.search(cur) and re.match(r"^[a-z(]", nxt):
+        return True
+    return len(cur) >= 18 and bool(_CJK_END.search(cur)) and bool(_CJK_START.search(nxt))
 
-    回傳 [{"title", "blocks": [{"type": "sub"|"p"|"ul", "text" 或 "items"}], "preview", "raw"}]。
+
+def _body_lines(lines: list[str], repeated: set[str]) -> list[list]:
+    """拿掉頁首頁尾、頁碼、日期，接回被斷開的句子。回傳 [[文字, 是否為投影片標題], ...]。
+
+    投影片（尤其一頁印兩張的講義）每張的頁尾「Chapter 6 · SQL Queries 25」緊接在那張的標題後面，
+    所以被拿掉的頁尾前一行如果像標題，就當成一張投影片的開頭。
+    """
+    kept: list[list] = []
+    for ln in lines:
+        if _NOISE_LINE.match(ln):
+            continue
+        if _norm(ln) in repeated:
+            if "#" in _norm(ln) and kept and not kept[-1][1] and _is_subhead(kept[-1][0]):
+                kept[-1][1] = True
+            continue
+        if kept and not kept[-1][1] and _continues(kept[-1][0], ln):
+            kept[-1][0] += ("" if _CJK_START.search(ln) else " ") + ln
+            continue
+        kept.append([ln, False])
+    return kept
+
+
+def _blocks(body: list[list]) -> list[dict]:
+    kinds = []
+    for text, slide in body:
+        if slide:
+            kinds.append("slide")
+        elif _BULLET.match(text):
+            kinds.append("bullet")
+        elif _TERM_ROW.match(text):
+            kinds.append("row")
+        else:
+            kinds.append("cand" if _is_subhead(text) else "text")
+    # 中英對照列要連續夠多列才算表格，不然當一般文字
+    i = 0
+    while i < len(kinds):
+        if kinds[i] == "row":
+            j = i
+            while j < len(kinds) and kinds[j] == "row":
+                j += 1
+            if j - i < TABLE_MIN_ROWS:
+                for k in range(i, j):
+                    kinds[k] = "cand" if _is_subhead(body[k][0]) else "text"
+            i = j
+        else:
+            i += 1
+
+    blocks: list[dict] = []
+    for i, ((text, _), kind) in enumerate(zip(body, kinds)):
+        nxt = kinds[i + 1] if i + 1 < len(kinds) else None
+        if kind == "slide":
+            blocks.append({"type": "slide", "text": text})
+        elif kind == "bullet":
+            m = _BULLET.match(text)
+            k = "num" if m.group(1) else "sym"     # 「1.」「6-1」編號保留原文；「■」符號拿掉
+            item = text if k == "num" else text[m.end():].strip()
+            if blocks and blocks[-1]["type"] == "ul" and blocks[-1]["kind"] == k:
+                blocks[-1]["items"].append(item)
+            else:
+                blocks.append({"type": "ul", "kind": k, "items": [item]})
+        elif kind == "row":
+            en, zh = _TERM_ROW.match(text).groups()
+            if blocks and blocks[-1]["type"] == "table" and kinds[i - 1] == "row":
+                blocks[-1]["rows"].append([en, zh])
+            elif zh in _TERM_HEADERS:
+                blocks.append({"type": "table", "header": [en, zh], "rows": []})
+            else:
+                blocks.append({"type": "table", "header": None, "rows": [[en, zh]]})
+        elif kind == "cand" and nxt in ("text", "bullet", "row"):
+            # 短行後面接著內文／條列／表格才是小標；連續好幾個短行（封面的講者、時間）當一般文字
+            blocks.append({"type": "sub", "text": text})
+        else:
+            blocks.append({"type": "p", "text": text})
+    return blocks
+
+
+def format_pages(pages: list[str]) -> list[dict]:
+    """把每頁擷取出來的文字整理成 標題／投影片標題／小標／條列／表格／段落，並拿掉頁首頁尾、頁碼、日期。
+
+    回傳 [{"title", "blocks": [{"type": "slide"|"sub"|"p", "text"} | {"type": "ul", "kind", "items"}
+                              | {"type": "table", "header", "rows"}], "preview", "raw"}]。
     規則只用來顯示；判斷錯了也不會少任何內容，頁面上可以點「原始文字」看擷取結果。
     """
     split = [[ln.strip() for ln in tidy(p).splitlines() if ln.strip()] for p in pages]
     repeated = _repeated_lines(split)
     out = []
     for raw, lines in zip(pages, split):
-        body = [ln for ln in lines if not _NOISE_LINE.match(ln) and _norm(ln) not in repeated]
+        body = _body_lines(lines, repeated)
         if not body:   # 整頁都被當成頁首頁尾（例如每頁內容幾乎一樣）→ 寧可全部顯示
-            body = [ln for ln in lines if not _NOISE_LINE.match(ln)] or lines
+            body = [[ln, False] for ln in ([ln for ln in lines if not _NOISE_LINE.match(ln)] or lines)]
         title = None
-        if body and len(body[0]) <= TITLE_MAX and not _ENDS_SENTENCE.search(body[0]):
-            title, body = body[0], body[1:]
-        blocks: list[dict] = []
-        for i, ln in enumerate(body):
-            m = _BULLET.match(ln)
-            if m:
-                kind = "num" if m.group(1) else "sym"     # 「1.」編號保留原文；「■」符號拿掉
-                item = ln if kind == "num" else ln[m.end():].strip()
-                if blocks and blocks[-1]["type"] == "ul" and blocks[-1]["kind"] == kind:
-                    blocks[-1]["items"].append(item)
-                else:
-                    blocks.append({"type": "ul", "kind": kind, "items": [item]})
-            elif i + 1 < len(body) and _is_subhead(ln):
-                blocks.append({"type": "sub", "text": ln})
-            else:
-                blocks.append({"type": "p", "text": ln})
-        first = next((b.get("text") or b["items"][0] for b in blocks), "")
+        if body and len(body[0][0]) <= TITLE_MAX and not _ENDS_SENTENCE.search(body[0][0]) and not _BULLET.match(body[0][0]):
+            title, body = body[0][0], body[1:]
+        blocks = _blocks(body)
+        first = next((b.get("text") or (b["items"][0] if b["type"] == "ul" else "") for b in blocks), "")
         preview = " — ".join(x for x in (title, first) if x)
         out.append({"title": title, "blocks": blocks, "preview": preview, "raw": tidy(raw)})
     return out
