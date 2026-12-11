@@ -240,3 +240,60 @@ def test_failed_explanation_request_counts_against_slo(app, as_, monkeypatch):
     assert c.get(f"/api/quizzes/{quiz['id']}/q/0/explanation").status_code == 500
     slo = app.extensions["metrics"].slo_status()
     assert (slo["total"], slo["bad"]) == (1, 1)
+
+
+# ---------------- #41：結果頁的失敗要算進 SLI、告警不重複寫 ----------------
+def _answer_with_failure(app, as_, monkeypatch, submit_all):
+    from app import features
+    app.config["PROPAGATE_EXCEPTIONS"] = False      # 和正式環境一樣：例外變成 500 回應
+    c = as_("betty")
+    app.config["FEATURES_TODAY"] = None
+    r = c.post("/materials/3/quiz")
+    assert r.status_code == 302, r.status_code
+    quiz = list(app.extensions["features"].quizzes.values())[-1]
+    q = quiz.questions[0]
+    wrong = next(o for o in q["options"] if o != q["answer"])
+
+    def boom(*a, **kw):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(features, "explanation_for", boom)
+    monkeypatch.setattr(features, "reminder_card", boom)      # 解析關閉時也讓結果頁出錯
+    if submit_all:
+        return c.post(f"/quizzes/{quiz.id}/submit", data={"choice-0": wrong})
+    return c.post(f"/quizzes/{quiz.id}/q/0", data={"choice": wrong})
+
+
+@pytest.mark.parametrize("submit_all", [False, True])
+def test_result_page_5xx_counts_as_bad_sli(app, as_, monkeypatch, submit_all):
+    assert _answer_with_failure(app, as_, monkeypatch, submit_all).status_code == 500
+    assert list(good for _, good in app.extensions["metrics"].sli) == [False]
+
+
+def test_result_page_5xx_ignored_when_ai_quiz_off(app, as_, monkeypatch):
+    from app import flags
+    monkeypatch.setattr(flags, "variant_of", lambda flag, user=None: "off")
+    assert _answer_with_failure(app, as_, monkeypatch, False).status_code == 500
+    assert not app.extensions["metrics"].sli
+
+
+def test_concurrent_alert_is_logged_once(app, logs):
+    import threading
+    import time as time_
+
+    class SlowSet(set):                      # 放大「檢查」和「寫入」之間的空隙
+        def __contains__(self, x):
+            found = super().__contains__(x)
+            time_.sleep(0.02)
+            return found
+
+    m = app.extensions["metrics"]
+    m.firing = SlowSet()
+    status = {"alerts": [{"level": "critical", "firing": True, "long_burn_rate": 50,
+                          "burn_rate_threshold": 14.4, "action": "x"}]}
+    threads = [threading.Thread(target=metrics._log_new_alerts, args=(m, status)) for _ in range(5)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert len([e for e in logs() if e["type"] == "slo_alert"]) == 1
