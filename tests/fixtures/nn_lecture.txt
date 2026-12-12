@@ -1,0 +1,20 @@
+神經網路 Neural Networks 2026 秋
+基本架構
+神經網路（neural network）由輸入層、隱藏層與輸出層組成。
+每個神經元把輸入乘上權重（weight）再加上偏差值（bias）。
+激活函數（activation function）讓模型可以學習非線性關係。
+Page 1
+---PAGE---
+神經網路 Neural Networks 2026 秋
+訓練方法
+損失函數（loss function）衡量預測值與正確答案的差距。
+梯度下降（gradient descent）沿著梯度的反方向更新權重。
+反向傳播（backpropagation）用連鎖律計算每個權重的梯度。
+Page 2
+---PAGE---
+神經網路 Neural Networks 2026 秋
+常見問題
+學習率（learning rate）太大會讓損失值震盪，太小則收斂很慢。
+過擬合（overfitting）是模型記住訓練資料的雜訊，在新資料上表現變差。
+常見的正規化方法有「權重衰減」與「隨機丟棄」。
+Page 3
