@@ -25,7 +25,7 @@ flowchart LR
 | --- | --- |
 | SLI | AI 解析在 5 秒內成功回應的次數 ÷ AI 解析總次數 |
 | 好事件 | `explanation_latency_ms` ≤ 5000 |
-| 壞事件 | `explanation_latency_ms` > 5000，或解析 API 回 5xx |
+| 壞事件 | `explanation_latency_ms` > 5000，或解析 API 回 5xx，或作答結果頁（單題、整份送出）在使用者有開 `ai_quiz` 時回 5xx |
 | 不算 | 出題耗時（LLM 呼叫，另外看 `llm_latency_ms_p50`／`p95`）；4xx（沒權限、還沒作答） |
 | SLO | 99% |
 | 錯誤預算 | 1%（每 1000 次解析最多 10 次壞事件） |
@@ -93,5 +93,6 @@ metrics.record("ai_feedback_up", "ai_quiz", user=g.user)     # 或 ai_feedback_d
 
 - 資料在記憶體：重啟歸零，3 天窗格實際上只涵蓋這次啟動之後；多個 worker 各算各的。
 - 沒有外部通知（Email、Slack）：告警寫在 ERROR log 和 `/admin/metrics.json`，要有人看。
-- 解析是出題時就產生好的，顯示延遲是毫秒級，所以現階段 SLI 主要反映解析 API 的失敗。
-- `H2` 護欄的回報率仍讀 `explanation_reported`；`ai_report_error` 是另一個計數，不會自動加進去。
+- 解析是出題時就產生好的，顯示延遲是毫秒級，所以現階段 SLI 主要反映解析 API 與作答結果頁的失敗。
+- 告警狀態只在有新的 SLI 事件，或有人打開 `/admin/metrics.json` 時重新判斷；解析沒人用、或錯誤都發生在其他路由時，狀態不會自己更新。
+- `H2` 護欄的回報率讀 `explanation_reported`。解析下方的「回報解析錯誤」按鈕（#34）會同時記 `ai_report_error` 和 `explanation_reported`，所以不會漏算；直接呼叫 `metrics.record("ai_report_error", ...)` 則不會算進去。

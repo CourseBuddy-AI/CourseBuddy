@@ -58,7 +58,9 @@ LATENCY_EVENTS = {"explanation_latency_ms"}
 
 # 不算進黃金指標：靜態檔與健康檢查探針會把延遲和請求數稀釋掉（log 還是會記）
 UNMEASURED_ENDPOINTS = {"static", "main.healthz"}
-EXPLANATION_ENDPOINT = "features.api_explanation"
+EXPLANATION_API = "features.api_explanation"
+# 作答結果頁（單題、整份送出）也會呼叫 explanation_for()，出錯一樣要算（#41）
+EXPLANATION_PAGES = {"features.answer_page", "features.submit_all"}
 
 # SLO：99% 的 AI 解析在 5 秒內成功回應（docs/slo.md）
 SLO_TARGET = 0.99
@@ -310,13 +312,17 @@ def _record_sli(good: bool) -> None:
 
 def _log_new_alerts(m: Metrics, status: dict) -> None:
     """只在某個等級「開始」告警時寫一行，避免每個請求都洗版。"""
-    for a in status["alerts"]:
-        if a["firing"] and a["level"] not in m.firing:
-            m.firing.add(a["level"])
-            log_json("slo_alert", logging.ERROR, level=a["level"], burn_rate=a["long_burn_rate"],
-                     threshold=a["burn_rate_threshold"], action=a["action"])
-        elif not a["firing"]:
-            m.firing.discard(a["level"])
+    started = []
+    with m._lock:           # 檢查和寫入要一起做，否則兩個執行緒會各寫一次告警
+        for a in status["alerts"]:
+            if a["firing"] and a["level"] not in m.firing:
+                m.firing.add(a["level"])
+                started.append(a)
+            elif not a["firing"]:
+                m.firing.discard(a["level"])
+    for a in started:       # 寫 log 放在 lock 外面
+        log_json("slo_alert", logging.ERROR, level=a["level"], burn_rate=a["long_burn_rate"],
+                 threshold=a["burn_rate_threshold"], action=a["action"])
 
 
 def overview() -> dict:
@@ -390,8 +396,13 @@ def _record_http(resp):
              variants={f: variant_of(f, user) for f in KNOWN_FLAGS})
     if request.endpoint not in UNMEASURED_ENDPOINTS:
         get().add_request(f"{request.method} {rule}", resp.status_code, duration_ms)
-    if request.endpoint == EXPLANATION_ENDPOINT and resp.status_code >= 500:
-        _record_sli(False)      # 成功的解析由 explanation_latency_ms 記；失敗的在這裡記
+    # 成功的解析由 explanation_latency_ms 記；失敗的在這裡記。
+    # 結果頁在 flag OFF／不在實驗組時本來就不顯示解析，那些 5xx 不算解析失敗。
+    # API 不看分組：這次的 5xx 可能剛觸發 auto kill switch，看分組會漏掉。
+    if resp.status_code >= 500 and (
+            request.endpoint == EXPLANATION_API
+            or (request.endpoint in EXPLANATION_PAGES and variant_of("ai_quiz", user) == "on")):
+        _record_sli(False)
     return resp
 
 
