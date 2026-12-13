@@ -22,8 +22,8 @@
     if (max && f.size > max) {
       warn.textContent = "這個檔案超過 " + mb(max) + "，上傳會被擋下。可以只匯出需要的頁數或先壓縮。";
       warn.hidden = false;
-    } else if (!/\.pdf$/i.test(f.name)) {
-      warn.textContent = "只能上傳 PDF。PowerPoint 或 Word 請先另存成 PDF。";
+    } else if (!/\.(pdf|srt|vtt)$/i.test(f.name)) {
+      warn.textContent = "只能上傳 PDF 或字幕檔（.srt／.vtt）。PowerPoint 或 Word 請先另存成 PDF。";
       warn.hidden = false;
     }
   });

@@ -26,7 +26,7 @@
         <div data-flag="ai_quiz" class="explain compact">
           <p><span class="beta">AI 解析</span> {{ r.expl.explanation }}</p>
           {% if r.expl.page %}
-          <a class="source small" href="{{ url_for('main.material', mid=r.expl.material_id) }}#page-{{ r.expl.page }}">出自講義第 {{ r.expl.page }} 頁 →</a>
+          <a class="source small" href="{{ url_for('main.material', mid=r.expl.material_id) }}#page-{{ r.expl.page }}">出自{{ page_label(r.expl.material_id, r.expl.page) }} →</a>
           {% endif %}
         </div>
         {% endif %}

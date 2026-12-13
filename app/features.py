@@ -201,6 +201,12 @@ def create_quiz(material, n: int | None = None, focus_pages: list[int] | None = 
         pages = [text if no in keep else "" for no, text in enumerate(material.pages, start=1)]
     questions, source, usage = make_quiz(pages, cfg, seed=seed,
                                          n=n, budget_left=budget_left)
+    if getattr(material, "kind", "pdf") == "subtitle":     # 影片字幕：解析裡的「講義第 N 頁」換成「影片 12:30」
+        from .subtitles import page_label
+        for q in questions:
+            if q.get("page"):
+                q["explanation"] = q.get("explanation", "").replace(f"講義第 {q['page']} 頁",
+                                                                     page_label(material, q["page"]))
     fs().quota[key] += 1
     if usage:      # 成功或失敗都記：失敗的呼叫一樣花錢（#35 review）
         metrics.record_llm_call(user=g.user, success=usage["success"],

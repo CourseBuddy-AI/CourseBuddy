@@ -318,7 +318,7 @@ def summary_route(mid: int):
         flash(message(e), "error")
         return redirect(url_for("main.material", mid=mid) + "#ai-summary")
     if wants_json:
-        return jsonify(html=render_template("_material_ai.html", ai=ai))
+        return jsonify(html=render_template("_material_ai.html", ai=ai, m=m))
     return redirect(url_for("main.material", mid=mid) + "#ai-summary")
 
 

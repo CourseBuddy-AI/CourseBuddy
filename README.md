@@ -18,7 +18,7 @@ CourseBuddy 讓修 AI 課的學生上傳講義 PDF，自動產生練習題，並
 ### 核心功能（一直開著，不放 toggle）
  
 - 登入與角色權限
-- 上傳講義 PDF
+- 上傳講義 PDF，或上課影片的字幕檔（.srt／.vtt），出處顯示影片時間
 - 出題、作答，系統記錄對錯
 - 錯題本
 ### 兩個實驗功能（放在 feature toggle 後面）
@@ -67,6 +67,7 @@ CourseBuddy 讓修 AI 課的學生上傳講義 PDF，自動產生練習題，並
 | `quiz_engine.py` | LLM 出題：格式錯誤重試一次、輸出驗證、防 prompt injection 與假頁碼、失敗退回規則式題目 | Juinn |
 | `analysis.py` | H1/H2 實驗結果判定（對照門檻與護欄）、`/admin/experiment/report.json`、`experiment-report` 指令 | Juinn |
 | `upload.py` | PDF 上傳檢查、每人每日上傳次數上限 | 林 |
+| `subtitles.py` | 字幕檔（.srt／.vtt）切成每段約 2 分鐘，出處顯示影片時間 | Selina |
 | `templates/`、`static/` | 畫面與兩個功能的 ON/OFF 區塊 | 陳儀珊、張 |
 | `routes.py` | 頁面路由、`/admin/users`、`/healthz` | 陳儀珊 |
 | `tests/` | pytest（權限、上傳、flags、kill switch、LLM、指標、TC1–TC7） | 各負責人 |
@@ -152,6 +153,7 @@ LLM 相關設定（`LLM_BASE_URL`、逾時、每日預算）見 [docs/ops/llm-ro
 - **Smoke 檢查**：CI 的 `smoke` job 用 `APP_ENV=production` 啟動 app，確認 `/healthz`、`/login` 回 200；secret 沒設好 app 會拒絕啟動，job 就失敗。`test`、`smoke` 都不讀真的 `LLM_API_KEY`，測試一律用 stub。
 - **伺服器端授權**：每個受保護路由都檢查登入、角色與資源擁有者（防 IDOR）；未登入 401、無權限 403。
 - **PDF 上傳**：檢查副檔名與檔頭 `%PDF-`、大小與頁數上限，檔名去除路徑。
+- **字幕上傳**：只收文字（拒絕含 NUL 的檔案）、必須有 `-->` 時間軸，去掉標籤與樣式碼；段數與每段字數沿用 PDF 的上限，影片檔本身不上傳。
 - **LLM**：講義內容只當資料不當指令（防 prompt injection），輸出用固定 JSON 格式驗證，每人每日呼叫有上限；log 只記模型、token、耗時、成本，不記 prompt、講義與回答。
 - **監控**：SLO 99%（AI 解析 5 秒內成功回應），burn rate 三級告警，處理步驟見 [docs/slo.md](docs/slo.md) 與 [kill switch 手冊](docs/ops/kill-switch-runbook.md)。
 ## 開發流程

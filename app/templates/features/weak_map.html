@@ -9,7 +9,7 @@
   <ol class="wm-grid">
     {% for p in wm.pages %}
     <li><a class="wm-cell lv-{{ p.level }}" href="#page-{{ p.no }}"
-           title="第 {{ p.no }} 頁：{% if p.answered %}答 {{ p.answered }} 次、錯 {{ p.wrong }} 次{% else %}還沒考過{% endif %}">
+           title="{{ page_label(m, p.no, short=True) }}：{% if p.answered %}答 {{ p.answered }} 次、錯 {{ p.wrong }} 次{% else %}還沒考過{% endif %}">
       <span class="wm-no">{{ p.no }}</span>{% if p.wrong %}<span class="wm-x">×{{ p.wrong }}</span>{% endif %}
     </a></li>
     {% endfor %}
@@ -24,9 +24,9 @@
     {% for p in wm.weak %}
     <li>
       <span class="wm-rank">{{ loop.index }}</span>
-      <span class="wm-what"><strong>第 {{ p.no }} 頁</strong>
+      <span class="wm-what"><strong>{{ page_label(m, p.no, short=True) }}</strong>
         <span class="muted small">答錯 {{ p.wrong }}／{{ p.answered }} 次{% if p.open %}，錯題本還有 {{ p.open }} 題{% endif %}</span></span>
-      <a class="btn small" href="#page-{{ p.no }}">看這頁講義</a>
+      <a class="btn small" href="#page-{{ p.no }}">{{ "看這段字幕" if is_video(m) else "看這頁講義" }}</a>
       {% if p.open %}<a class="btn small primary" href="{{ url_for('features.wrong_book', m=m.id) }}">重做錯題</a>{% endif %}
     </li>
     {% endfor %}

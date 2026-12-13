@@ -11,7 +11,8 @@
 
 {%- set UPLOAD_ERRORS = {
   "no_file":        {"title": "還沒選檔案",           "hint": "按「選擇檔案」挑一份 PDF，再按上傳。"},
-  "bad_extension":  {"title": "只能上傳 PDF",          "hint": "PowerPoint 或 Word 的講義，先「另存新檔」成 PDF 再上傳。"},
+  "bad_extension":  {"title": "只能上傳 PDF 或字幕檔",   "hint": "PowerPoint 或 Word 的講義，先「另存新檔」成 PDF 再上傳；上課影片請上傳它的字幕檔（.srt 或 .vtt）。"},
+  "bad_subtitle":   {"title": "這個檔案不是字幕檔",     "hint": "從 YouTube、Teams 或 Zoom 下載 .srt／.vtt 字幕，或用語音轉文字工具匯出字幕再上傳。"},
   "bad_magic":      {"title": "這個檔案不是真的 PDF",   "hint": "副檔名是 .pdf，但內容不是。請從原本的程式重新匯出 PDF。"},
   "too_large":      {"title": "檔案超過 " ~ max_mb ~ " MB", "hint": "可以只匯出需要的頁數，或用「縮小 PDF 檔案」功能壓縮後再上傳。"},
   "empty":          {"title": "檔案是空的",           "hint": "重新下載或匯出一次，確認檔案打得開再上傳。"},
@@ -19,7 +20,7 @@
   "unreadable":     {"title": "讀不到這個 PDF",        "hint": "檔案可能壞掉了，重新匯出一次再試。"},
   "no_pages":       {"title": "這個 PDF 沒有任何頁面",  "hint": "確認匯出時有選到投影片或頁面。"},
   "too_many_pages": {"title": "頁數超過 " ~ max_pages ~ " 頁", "hint": "把講義拆成幾份（例如每週一份）分開上傳。"},
-  "no_text":        {"title": "讀不到文字",           "hint": "這可能是掃描檔或整頁圖片。請上傳可以選取文字的 PDF，才能出題。"},
+  "no_text":        {"title": "讀不到文字",           "hint": "這可能是掃描檔、整頁圖片，或沒有字的字幕檔。請上傳可以選取文字的 PDF，或有內容的字幕檔，才能出題。"},
   "daily_limit":    {"title": "今天上傳次數已用完",     "hint": "明天就能再上傳（每天 " ~ daily ~ " 次）。已經上傳的講義還是可以出題、作答。"},
 } -%}
 

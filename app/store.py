@@ -37,6 +37,8 @@ class Material:
     pages: list[str]               # 每頁文字，頁碼 = index + 1（ai_quiz 的「出自第 X 頁」用）
     filename: str | None = None    # 原始 PDF 檔名（只拿來顯示，檔案本身不保存）
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    kind: str = "pdf"              # "pdf" 講義／"subtitle" 影片字幕（pages 是每段約 2 分鐘的字幕）
+    starts: list[int] = field(default_factory=list)   # 字幕：每段在影片的開始秒數（app/subtitles.py）
 
 
 SAMPLE_AI_WEEK3 = [
@@ -73,8 +75,10 @@ class Store:
 
     # ---------- 講義 ----------
     def add_material(self, title: str, owner_id: str, pages: list[str],
-                     filename: str | None = None) -> Material:
-        m = Material(next(self._ids), title, owner_id, list(pages), filename)
+                     filename: str | None = None, kind: str = "pdf",
+                     starts: list[int] | None = None) -> Material:
+        m = Material(next(self._ids), title, owner_id, list(pages), filename,
+                     kind=kind, starts=list(starts or []))
         self.materials[m.id] = m
         return m
 

@@ -11,7 +11,7 @@
     {% for m in materials %}
       <li>
         <a href="{{ url_for('main.material', mid=m.id) }}">{{ m.title }}</a>
-        <span class="tag gray">{{ m.pages|length }} 頁</span>
+        <span class="tag gray">{% if m.kind == "subtitle" %}影片字幕 {{ m.pages|length }} 段{% else %}{{ m.pages|length }} 頁{% endif %}</span>
       </li>
       {% endfor %}
     </ul>
