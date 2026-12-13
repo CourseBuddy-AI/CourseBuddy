@@ -12,6 +12,9 @@
 {%- set UPLOAD_ERRORS = {
   "no_file":        {"title": "還沒選檔案",           "hint": "按「選擇檔案」挑一份 PDF，再按上傳。"},
   "bad_extension":  {"title": "只能上傳 PDF 或字幕檔",   "hint": "PowerPoint 或 Word 的講義，先「另存新檔」成 PDF 再上傳；上課影片請上傳它的字幕檔（.srt 或 .vtt）。"},
+  "bad_url":        {"title": "這不是 YouTube 影片網址",  "hint": "打開影片頁面，複製網址列的網址（youtube.com/watch?v=… 或 youtu.be/…）再貼上。"},
+  "no_captions":    {"title": "這部影片沒有字幕",        "hint": "換一部有字幕的影片，或下載影片後用「上傳講義」上傳字幕檔。"},
+  "captions_unavailable": {"title": "暫時抓不到 YouTube 字幕", "hint": "等一下再試，或先下載字幕檔（.srt／.vtt）上傳。"},
   "bad_subtitle":   {"title": "這個檔案不是字幕檔",     "hint": "從 YouTube、Teams 或 Zoom 下載 .srt／.vtt 字幕，或用語音轉文字工具匯出字幕再上傳。"},
   "bad_magic":      {"title": "這個檔案不是真的 PDF",   "hint": "副檔名是 .pdf，但內容不是。請從原本的程式重新匯出 PDF。"},
   "too_large":      {"title": "檔案超過 " ~ max_mb ~ " MB", "hint": "可以只匯出需要的頁數，或用「縮小 PDF 檔案」功能壓縮後再上傳。"},
