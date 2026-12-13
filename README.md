@@ -147,6 +147,7 @@ LLM 相關設定（`LLM_BASE_URL`、逾時、每日預算）見 [docs/ops/llm-ro
 - **密鑰管理**：機密只放 GitHub Environment `ci` 的 Secrets，CI 以 `${{ secrets.XXX }}` 注入成環境變數；非機密設定放 Variables。`.env` 列在 `.gitignore`，repo 只放 `.env.example`。
 - **Secret scanning＋Push protection**：已開啟，推送含金鑰的 commit 會被擋下。
 - **SCA**：Dependabot 每週檢查 pip 與 GitHub Actions 並自動開 PR；CI 每次 push／PR 用 `pip-audit --strict` 把關，有已知漏洞就失敗。
+- **SAST**：CI 每次 push／PR 用 `bandit -r app -ll -ii` 掃描我們自己的程式碼，中風險以上（而且中信心以上）的問題就失敗；本機可以跑同一行指令。
 - **CI 最小權限**：workflow 預設 `permissions: contents: read`。
 - **Smoke 檢查**：CI 的 `smoke` job 用 `APP_ENV=production` 啟動 app，確認 `/healthz`、`/login` 回 200；secret 沒設好 app 會拒絕啟動，job 就失敗。`test`、`smoke` 都不讀真的 `LLM_API_KEY`，測試一律用 stub。
 - **伺服器端授權**：每個受保護路由都檢查登入、角色與資源擁有者（防 IDOR）；未登入 401、無權限 403。
