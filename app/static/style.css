@@ -298,6 +298,10 @@ code { font-size:.92em; background:#f3f4f6; border-radius:4px; padding:0 4px; }
   padding: .4rem 1rem; font-size: .85rem; background: #f3f4f6; color: #4b5563; border-bottom: 1px solid #e5e7eb; }
 .demo-clock.on { background: #fef3c7; color: #92400e; border-bottom-color: #fcd34d; }
 .demo-clock form.inline { display: inline-flex; gap: .35rem; }
+.sim-banner { padding: .5rem 1rem; font-size: .9rem; text-align: center; background: #fee2e2; color: #991b1b;
+  border-bottom: 1px solid #fca5a5; }
+.sim-params { margin-top: .5rem; }
+.exp-tools { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-top: .75rem; }
 /* ---------- 弱點地圖（features/weak_map.html） ---------- */
 .weakmap .wm-head h2 { margin:0 0 4px; }
 .weakmap .wm-head p { margin:0 0 12px; }

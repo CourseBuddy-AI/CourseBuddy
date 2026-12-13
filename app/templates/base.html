@@ -28,6 +28,14 @@
   </nav>
   {% endif %}
 </header>
+{# 模擬實驗資料（experiment_sim.py）：產生過就對所有人顯示，截圖時也看得出不是真實使用者的結果 #}
+{% set sim = experiment_sim() if experiment_sim is defined else none %}
+{% if sim %}
+<div class="sim-banner" role="status">
+  這個系統含<strong>模擬資料</strong>：{{ sim.users }} 位模擬 beta_tester（rollout {{ sim.rollout }}%），
+  實驗結果是由模擬參數產生的，不是真實使用者的行為。重開系統即清除。
+</div>
+{% endif %}
 {# 示範用模擬日期（features.py admin_demo_clock）：模擬中所有人都看得到橫幅；admin 另外有切換按鈕 #}
 {% set clock = demo_clock() if demo_clock is defined else none %}
 {% if clock and (clock.simulated or (g.user and g.user.role == 'admin')) %}

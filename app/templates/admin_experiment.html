@@ -30,6 +30,34 @@
     <li><span class="dot v-guardrail_failed"></span>護欄沒過，不採用</li>
     <li><span class="dot v-insufficient_data"></span>樣本不足，先不下結論</li>
   </ul>
+  {# 快照與模擬資料（experiment_sim.py，陳儀珊 #68） #}
+  {% set sim = experiment_sim() %}
+  {% if sim %}
+  <details class="sim-params" open>
+    <summary>模擬參數（結論由這些假設產生）</summary>
+    <ul class="small">
+      <li>{{ sim.users }} 位模擬 beta_tester，rollout {{ sim.rollout }}%，作答從 {{ sim.start_date }} 開始，seed {{ sim.seed }}</li>
+      <li>第一次答對 {{ "%.0f%%"|format(sim.p_first_correct * 100) }}；答錯後當場重做 {{ "%.0f%%"|format(sim.p_retry * 100) }}</li>
+      <li>H2 第二次答對：ON {{ "%.0f%%"|format(sim.p_retry_correct_on * 100) }}、OFF {{ "%.0f%%"|format(sim.p_retry_correct_off * 100) }}</li>
+      <li>H1 3 天內回來：ON {{ "%.0f%%"|format(sim.p_return_on * 100) }}、OFF {{ "%.0f%%"|format(sim.p_return_off * 100) }}</li>
+      <li>看到解析後：👍 {{ "%.0f%%"|format(sim.p_feedback_up * 100) }}、👎 {{ "%.0f%%"|format(sim.p_feedback_down * 100) }}、回報錯誤 {{ "%.0f%%"|format(sim.p_report * 100) }}</li>
+    </ul>
+  </details>
+  {% endif %}
+  <div class="exp-tools">
+    <form method="post" action="{{ url_for('experiment_sim.admin_snapshot') }}" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="days" value="{{ days }}">
+      <button class="btn small">存一份報告快照</button>
+    </form>
+    {% if experiment_sim_enabled() and not sim %}
+    <form method="post" action="{{ url_for('experiment_sim.admin_simulate') }}" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label class="small">模擬人數 <input type="number" name="users" value="40" min="10" max="200"></label>
+      <button class="btn small">產生模擬資料（demo 用）</button>
+    </form>
+    {% endif %}
+  </div>
 </section>
 
 <div class="exp-grid">
