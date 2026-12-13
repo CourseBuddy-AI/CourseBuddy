@@ -743,6 +743,37 @@ def test_clean_pages_strips_page_prefix():
         ["行程（process）是執行中的程式，每個行程有自己的位址空間。"]
 
 
+EN_PAGES = [
+    "Intro to AI - Week 3: Learning Methods and Overfitting\n"
+    "Supervised learning trains a model on labeled examples such as emails marked spam or not spam.\n"
+    "Unsupervised learning finds structure in data without labels, for example clustering customers.",
+    "Overfitting\nOverfitting happens when a model memorizes the training data instead of learning patterns.\n"
+    "Regularization and early stopping are two common ways to reduce overfitting.",
+    "Training a Neural Network\nBackpropagation computes the gradient of the loss for every weight in the network.\n"
+    "Gradient descent then updates each weight a small step against its gradient.",
+]
+
+
+def test_clean_pages_drops_long_english_title():
+    # 本機測試時「Intro to AI - Week 3: ...」（55 個字元）沒被當成標題，結果被挖空成題目
+    cleaned = clean_pages(EN_PAGES)
+    assert not cleaned[0].startswith("Intro to AI")
+    assert not cleaned[2].startswith("Training a Neural Network")
+    assert cleaned[0].startswith("Supervised learning")
+
+
+def test_clean_pages_keeps_english_bullet_without_period():
+    # 沒有句號的英文條列句不是標題，不能被丟掉
+    page = "Overfitting happens when a model memorizes the training data\nRegularization reduces it."
+    assert clean_pages([page])[0].startswith("Overfitting happens")
+
+
+def test_stub_never_asks_about_english_slide_title():
+    for q in generate_quiz(EN_PAGES, n=10):
+        assert "Intro to AI" not in q["question"]
+        assert "Neural Network" not in q["question"] or "Backpropagation" in q["question"]
+
+
 def test_stub_never_asks_about_headers_or_titles():
     quiz = generate_quiz(OS_PAGES, n=10)
     assert quiz
