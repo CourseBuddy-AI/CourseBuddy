@@ -107,8 +107,34 @@ _DATE_LINE = re.compile(r"^\d{2,4}\s*[/.\-年]\s*\d{1,2}(?:\s*[/.\-月]\s*\d{1,2
 _PAGE_PREFIX = re.compile(r"^(?:第\s*\d+\s*頁|(?:page|slide)\s*\d+)\s*[：:.\-–—]?\s*", re.I)
 _SENT_END = re.compile(r"[。！？.!?；;]")
 TITLE_MAX_LEN = 15          # 每頁第一行短於這個長度又沒有句號 → 當成標題
+TITLE_MAX_WORDS = 12        # 英文標題用「字數」算：15 個字元對英文只有兩三個字，長一點的標題會被拿來出題
+TITLE_CASE_RATIO = 0.6      # 英文行裡 4 個字母以上的字，大寫開頭的比例到這個值 → Title Case，是標題
 REPEAT_MIN_PAGES = 3        # 在 3 頁以上重複出現的行 → 頁首頁尾（課程名稱、學校、日期）
 MIN_LEFT_CHARS = 8          # 挖空後剩下的字太少，題目沒有上下文，不出
+
+
+_EN_WORD = re.compile(r"[A-Za-z][A-Za-z'’\-]*")
+
+
+def _looks_like_title(line: str) -> bool:
+    """每頁第一行是不是投影片標題。有句號就是句子，不是標題。
+
+    中文：短於 TITLE_MAX_LEN 個字元。
+    英文：不超過 TITLE_MAX_WORDS 個字，而且是 Title Case（例如「Intro to AI - Week 3: Learning Methods」）。
+    只看大寫比例，是為了不把沒有句號的英文條列句（「Overfitting happens when ...」）當成標題丟掉。
+    """
+    if _SENT_END.search(line):
+        return False
+    if len(line) < TITLE_MAX_LEN:
+        return True
+    words = _EN_WORD.findall(line)
+    if not words or len(words) > TITLE_MAX_WORDS or len("".join(words)) < len(line.replace(" ", "")) / 2:
+        return False                    # 不是以英文為主的行，維持原本的字元長度規則
+    long_words = [w for w in words if len(w) >= 4]
+    if not long_words:
+        return False
+    capitalised = sum(1 for w in long_words if w[0].isupper())
+    return capitalised / len(long_words) >= TITLE_CASE_RATIO
 
 
 def _norm_line(line: str) -> str:
@@ -135,8 +161,8 @@ def clean_pages(pages: list[str]) -> list[str]:
             ln = _PAGE_PREFIX.sub("", ln).strip()
             if ln:
                 body.append(ln)
-        # 第一行很短又不是句子 → 投影片標題
-        if body and len(body[0]) < TITLE_MAX_LEN and not _SENT_END.search(body[0]):
+        # 第一行像標題（中文很短、英文是 Title Case）又不是句子 → 投影片標題
+        if body and _looks_like_title(body[0]):
             body = body[1:]
         out.append("\n".join(body))
     return out
