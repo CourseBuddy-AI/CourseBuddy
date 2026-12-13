@@ -23,6 +23,7 @@ import logging
 import random
 import re
 import time
+import unicodedata
 from datetime import date, timedelta
 
 import requests
@@ -317,10 +318,54 @@ def _from_document(option: str, doc: str) -> bool:
     return any(a + b in doc for a, b in zip(cjk, cjk[1:]))
 
 
-def validate_questions(raw, n_pages: int, n: int, doc: str | None = None) -> list[dict]:
+# ---------------- 出處頁碼驗證 ----------------
+PAGE_MATCH_RATIO = 0.8      # 答案的詞／字至少這個比例出現在那一頁，才算「出自這頁」
+
+
+def _units(text: str) -> list[str]:
+    """比對用的單位（全形半形、大小寫先統一）：英文／數字一個詞一個單位；中文用相連的兩個字，
+    單一個字太容易在別頁出現（「過」「合」），兩個字才看得出是同一個詞。"""
+    out: list[str] = []
+    for tok in re.findall(r"[a-z0-9]+|[\u3400-\u9fff]+", unicodedata.normalize("NFKC", text).lower()):
+        if re.match(r"[a-z0-9]", tok) or len(tok) == 1:
+            out.append(tok)
+        else:
+            out += [a + b for a, b in zip(tok, tok[1:])]
+    return out
+
+
+def _page_score(answer_units: list[str], answer_flat: str, page: str) -> float:
+    flat = re.sub(r"\s+", "", unicodedata.normalize("NFKC", page).lower())
+    if answer_flat and answer_flat in flat:
+        return 1.0
+    page_units = set(_units(page))
+    return sum(u in page_units for u in answer_units) / len(answer_units)
+
+
+def verify_page(answer: str, claimed: int | None, pages: list[str]) -> int | None:
+    """LLM 說的頁碼對不對：答案在那頁 → 保留；不在 → 換成答案出現的頁（多頁都有就取離原本最近的）；
+    都找不到 → None。只用答案比對，因為題目是 LLM 改寫過的句子，答案才是講義裡的詞。"""
+    units = _units(answer)
+    if not units:
+        return claimed
+    flat = re.sub(r"\s+", "", unicodedata.normalize("NFKC", answer).lower())
+    scores = {i: _page_score(units, flat, p) for i, p in enumerate(pages, start=1)}
+    if claimed in scores and scores[claimed] >= PAGE_MATCH_RATIO:
+        return claimed
+    hits = [i for i, sc in scores.items() if sc >= PAGE_MATCH_RATIO]
+    if not hits:
+        return None
+    best = max(scores[i] for i in hits)
+    return min((i for i in hits if scores[i] == best), key=lambda i: (abs(i - claimed) if claimed else 0, i))
+
+
+def validate_questions(raw, n_pages: int, n: int, doc: str | None = None,
+                       pages: list[str] | None = None) -> list[dict]:
     """LLM 輸出 = 不可信任的輸入。只留下格式完全正確的題目。
 
     doc 有給時，錯誤選項也要出自講義（#69）：不合格的題目直接丟掉，整份少於 3 題就照原本的流程重試一次。
+    pages 有給時，「出自講義第 X 頁」要對得上：答案不在 LLM 說的那頁，就改成答案真正出現的頁；
+    哪一頁都找不到就不給頁碼（畫面不顯示），不讓學生被帶到錯的頁。
     """
     items = raw.get("questions") if isinstance(raw, dict) else None
     if not isinstance(items, list):
@@ -346,6 +391,8 @@ def validate_questions(raw, n_pages: int, n: int, doc: str | None = None) -> lis
             page = int(page)
         if not (isinstance(page, int) and not isinstance(page, bool) and 1 <= page <= n_pages):
             page = None
+        if pages is not None:
+            page = verify_page(answer.strip(), page, pages)
         expl = q.get("explanation")
         expl = expl.strip()[:MAX_EXPL_LEN] if isinstance(expl, str) else ""
         good.append({"question": question.strip(), "options": options, "answer": answer.strip(),
@@ -384,7 +431,7 @@ def _llm_once(pages: list[str], config, n: int, timeout: float) -> tuple[list[di
     try:
         content = data["choices"][0]["message"]["content"]
         questions = validate_questions(_parse_json(content), len(pages), n,
-                                       doc="\n".join(pages).lower())
+                                       doc="\n".join(pages).lower(), pages=pages)
     except (KeyError, IndexError, TypeError, ValueError) as e:
         raise LLMError(f"LLM returned unexpected format: {type(e).__name__}", "format", raw) from None
     if len(questions) < min(3, n):
