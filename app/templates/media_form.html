@@ -1,0 +1,11 @@
+{# 上傳上課影片或錄音轉逐字稿（app/transcribe.py）。由 dashboard.html include；錯誤訊息和上傳共用 upload_form.html 的卡片。 #}
+<form method="post" action="{{ url_for('transcribe.media_form') }}" enctype="multipart/form-data"
+      class="upload media-form" data-busy="正在轉成逐字稿，影片越長越久，請稍候…">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <label class="field">
+    <span>或上傳上課影片／錄音 <span class="muted small">自動轉成逐字稿出題（.mp4 .m4a .mov .mp3 .wav .webm，最大 {{ config.MEDIA_MAX_BYTES // 1048576 }} MB）</span></span>
+    <input type="file" name="file" accept=".mp4,.m4a,.mov,.mp3,.wav,.webm,video/*,audio/*" required>
+  </label>
+  {% if config.TRANSCRIBE_PROVIDER == "demo" %}<p class="muted small">目前是示範模式：會放一份固定的示範逐字稿，還沒真的做語音轉文字。</p>{% endif %}
+  <button class="btn block" type="submit">轉成逐字稿並出題</button>
+</form>

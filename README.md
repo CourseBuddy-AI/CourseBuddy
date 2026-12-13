@@ -19,6 +19,8 @@ CourseBuddy 讓修 AI 課的學生上傳講義 PDF，自動產生練習題，並
  
 - 登入與角色權限
 - 上傳講義 PDF，或上課影片的字幕檔（.srt／.vtt），出處顯示影片時間
+- 貼 YouTube 連結出題，每段可以跳到影片那一秒（目前是示範字幕）
+- 上傳上課影片或錄音，轉成逐字稿出題（預設是示範逐字稿；設定 `TRANSCRIBE_PROVIDER=openai` 和 `TRANSCRIBE_API_KEY` 才會呼叫付費的 Whisper API）
 - 出題、作答，系統記錄對錯
 - 錯題本和講義題目可以匯出到 Anki（純文字匯入檔），帶到手機繼續複習
 - 錯題本
@@ -69,6 +71,8 @@ CourseBuddy 讓修 AI 課的學生上傳講義 PDF，自動產生練習題，並
 | `quiz_engine.py` | LLM 出題：格式錯誤重試一次、輸出驗證、防 prompt injection 與假頁碼、失敗退回規則式題目 | Juinn |
 | `analysis.py` | H1/H2 實驗結果判定（對照門檻與護欄）、`/admin/experiment/report.json`、`experiment-report` 指令 | Juinn |
 | `upload.py` | PDF 上傳檢查、每人每日上傳次數上限 | 林 |
+| `transcribe.py` | 影音上傳檢查（副檔名＋檔頭＋獨立大小上限）、語音轉文字（示範／Whisper） | Selina |
+| `youtube.py` | YouTube 連結驗證、字幕來源（目前只有示範字幕）、跳到影片秒數 | Selina |
 | `subtitles.py` | 字幕檔（.srt／.vtt）切成每段約 2 分鐘，出處顯示影片時間 | Selina |
 | `templates/`、`static/` | 畫面與兩個功能的 ON/OFF 區塊 | 陳儀珊、張 |
 | `routes.py` | 頁面路由、`/admin/users`、`/healthz` | 陳儀珊 |

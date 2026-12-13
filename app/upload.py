@@ -225,8 +225,9 @@ def upload_api():
 
 def _request_too_large(e):
     """整個請求超過 MAX_CONTENT_LENGTH，Flask 在讀表單時就丟 413，還沒進到路由。"""
-    limit = current_app.config["UPLOAD_MAX_BYTES"]
-    message = f"檔案超過 {limit // (1024 * 1024) or 1} MB 上限"
+    media = request.path.endswith("/materials/media")     # 影音上傳（app/transcribe.py）有自己的上限
+    limit = current_app.config["MEDIA_MAX_BYTES" if media else "UPLOAD_MAX_BYTES"]
+    message = f"{'影音檔' if media else '檔案'}超過 {limit // (1024 * 1024) or 1} MB 上限"
     current_app.logger.warning("upload rejected uid=%s reason=too_large(request)",
                                getattr(g.get("user"), "id", None))
     if request.path.startswith("/api/"):

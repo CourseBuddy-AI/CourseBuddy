@@ -39,6 +39,8 @@ class Material:
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     kind: str = "pdf"              # "pdf" 講義／"subtitle" 影片字幕（pages 是每段約 2 分鐘的字幕）
     starts: list[int] = field(default_factory=list)   # 字幕：每段在影片的開始秒數（app/subtitles.py）
+    source_url: str | None = None  # YouTube 來源（app/youtube.py 驗證過的標準網址，只拿來顯示和跳到該秒數）
+    demo: bool = False             # True：內容是示範資料（還沒接上真的字幕／語音轉文字服務），畫面會標示
 
 
 SAMPLE_AI_WEEK3 = [
@@ -76,9 +78,10 @@ class Store:
     # ---------- 講義 ----------
     def add_material(self, title: str, owner_id: str, pages: list[str],
                      filename: str | None = None, kind: str = "pdf",
-                     starts: list[int] | None = None) -> Material:
+                     starts: list[int] | None = None, source_url: str | None = None,
+                     demo: bool = False) -> Material:
         m = Material(next(self._ids), title, owner_id, list(pages), filename,
-                     kind=kind, starts=list(starts or []))
+                     kind=kind, starts=list(starts or []), source_url=source_url, demo=demo)
         self.materials[m.id] = m
         return m
 
