@@ -5,17 +5,20 @@
 之後出題、解析、弱點地圖都和字幕檔一樣，而且每段可以直接跳到 YouTube 的那一秒。
 
 字幕來源（YOUTUBE_CAPTIONS_PROVIDER）：
-  - "demo"（預設）：不連網，回傳一份固定的示範字幕，講義上標「示範內容」。demo 和測試用。
-  - 之後要接真的字幕（例如 YouTube Data API 的 captions，或影片沒有字幕時改走 app/transcribe.py 語音轉文字），
-    只要在 PROVIDERS 加一個 fetch(video_id) -> str 的函式，不用改路由。
+  - "web"（正式預設）：讀公開的影片頁面，找出頁面上列出的字幕軌（captionTracks），下載成 WebVTT。
+    不用 API key、不花錢；網路連線一律經過 app/linkfetch.py（擋 SSRF、逾時、大小上限）。
+    這是讀 YouTube 網頁公開提供的資料，不是官方 API，YouTube 改版時可能要跟著調整。
+    影片沒有字幕時丟 no_captions；貼連結的流程（app/links.py）會改用影片標題和說明出題。
+  - "demo"（TESTING 時的預設）：不連網，回傳一份固定的示範字幕，講義上標「示範內容」。測試和離線 demo 用。
 
 安全：
   - 只接受 youtube.com／www／m／music 和 youtu.be 這幾個 host，id 必須是 11 碼 [A-Za-z0-9_-]。
-    伺服器不會照使用者給的網址去連線（只用 id 重組標準網址），所以沒有 SSRF。
+    伺服器不會照使用者給的網址去連線（只用 id 重組標準網址）；字幕網址也只接受 www.youtube.com/api/timedtext。
   - 和上傳共用每人每日次數（UPLOAD_DAILY_LIMIT），失敗退回。
 """
 from __future__ import annotations
 
+import json
 import re
 from urllib.parse import parse_qs, urlsplit
 
@@ -99,7 +102,90 @@ def demo_captions(vid: str) -> str:
     return "\n".join(out)
 
 
-PROVIDERS = {"demo": demo_captions}
+CAPTION_LANGS = ("zh-TW", "zh-Hant", "zh-HK", "zh", "zh-Hans", "zh-CN", "en")
+WATCH_PAGE_MAX_BYTES = 6 * 1024 * 1024
+CAPTION_MAX_BYTES = 2 * 1024 * 1024
+
+
+def _json_after(html: str, key: str):
+    """找出頁面裡 "key": 後面那一段 JSON（陣列或物件），解析失敗回 None。"""
+    i = html.find(f'"{key}":')
+    if i < 0:
+        return None
+    j = i + len(key) + 3
+    while j < len(html) and html[j] in " \t":
+        j += 1
+    try:
+        return json.JSONDecoder().raw_decode(html, j)[0]
+    except ValueError:
+        return None
+
+
+def parse_watch_page(html: str) -> dict:
+    """從影片頁面取出字幕軌、標題、說明。"""
+    tracks = _json_after(html, "captionTracks")
+    details = _json_after(html, "videoDetails")
+    details = details if isinstance(details, dict) else {}
+    return {
+        "tracks": [t for t in (tracks if isinstance(tracks, list) else []) if isinstance(t, dict)],
+        "title": str(details.get("title") or "").strip(),
+        "description": str(details.get("shortDescription") or "").strip(),
+    }
+
+
+def pick_track(tracks: list[dict]) -> dict | None:
+    """優先選中文、人工上的字幕；都沒有才用自動產生（kind=asr）或其他語言。"""
+    def rank(t):
+        lang = str(t.get("languageCode") or "")
+        li = next((i for i, l in enumerate(CAPTION_LANGS) if lang == l or lang.startswith(l + "-")), len(CAPTION_LANGS))
+        return (t.get("kind") == "asr", li)
+    usable = [t for t in tracks if _timedtext_url(t.get("baseUrl"))]
+    return min(usable, key=rank) if usable else None
+
+
+def _timedtext_url(url) -> str | None:
+    if not isinstance(url, str):
+        return None
+    try:
+        p = urlsplit(url)
+    except ValueError:
+        return None
+    if p.scheme != "https" or p.hostname != "www.youtube.com" or p.path != "/api/timedtext" or p.username or p.port:
+        return None
+    query = "&".join(q for q in p.query.split("&") if q and not q.startswith("fmt="))
+    return f"https://www.youtube.com/api/timedtext?{query}&fmt=vtt"
+
+
+def youtube_page(vid: str) -> dict:
+    """抓公開影片頁面（經過 linkfetch 的 SSRF 防護）並解析。"""
+    from .linkfetch import LinkError, fetch
+    try:
+        page = fetch(watch_url(vid) + "&hl=zh-TW", WATCH_PAGE_MAX_BYTES)
+    except LinkError as e:
+        raise YouTubeError(502, "captions_unavailable", e.message)
+    return parse_watch_page(page.data.decode("utf-8", "replace"))
+
+
+def captions_from_tracks(tracks: list[dict]) -> str:
+    from .linkfetch import LinkError, fetch
+    track = pick_track(tracks)
+    if track is None:
+        raise YouTubeError(404, "no_captions", "這部影片沒有字幕")
+    try:
+        f = fetch(_timedtext_url(track["baseUrl"]), CAPTION_MAX_BYTES)
+    except LinkError as e:
+        raise YouTubeError(502, "captions_unavailable", e.message)
+    text = f.data.decode("utf-8", "replace")
+    if "-->" not in text:
+        raise YouTubeError(404, "no_captions", "這部影片的字幕讀不到內容")
+    return text
+
+
+def web_captions(vid: str) -> str:
+    return captions_from_tracks(youtube_page(vid)["tracks"])
+
+
+PROVIDERS = {"demo": demo_captions, "web": web_captions}
 
 
 def fetch_captions(vid: str) -> tuple[str, bool]:
@@ -170,6 +256,7 @@ def seek_url(m, page) -> str | None:
 
 
 def init_app(app) -> None:
-    app.config.setdefault("YOUTUBE_CAPTIONS_PROVIDER", "demo")
+    # 正式環境讀真的字幕；測試預設不連網
+    app.config.setdefault("YOUTUBE_CAPTIONS_PROVIDER", "demo" if app.config.get("TESTING") else "web")
     app.jinja_env.globals["seek_url"] = seek_url
     app.register_blueprint(bp)
