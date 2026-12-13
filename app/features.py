@@ -419,10 +419,10 @@ def submit_all(qid: int):
 @bp.post("/quizzes/<int:qid>/q/<int:qi>/report")
 @feature_required("ai_quiz")
 def report_page(qid: int, qi: int):
-    quiz = get_quiz_or_abort(qid)
-    get_question_or_abort(quiz, qi)
-    metrics.record("explanation_reported", "ai_quiz", user=g.user)
-    flash("已回報這則解析，謝謝！")
+    """回報解析錯誤（沒有 JS 時的表單）。和回饋按鈕的 kind=report 共用 give_feedback()：
+    要先作答、每題只算一次，不然一個人重複送就能把 H2 的回報率護欄灌爆。"""
+    recorded, _ = give_feedback(get_quiz_or_abort(qid), qi, "report")
+    flash("已回報這則解析，謝謝！" if recorded else "這題已經回報過了")
     return redirect(url_for("features.quiz_page", qid=qid, q=qi))
 
 
@@ -583,10 +583,9 @@ def api_explanation(qid: int, qi: int):
 @bp.post("/api/quizzes/<int:qid>/q/<int:qi>/report")
 @feature_required("ai_quiz")
 def api_report(qid: int, qi: int):
-    quiz = get_quiz_or_abort(qid)
-    get_question_or_abort(quiz, qi)
-    metrics.record("explanation_reported", "ai_quiz", user=g.user)
-    return jsonify(ok=True)
+    """同 report_page：先作答（否則 409）、每題只算一次；重複送出回 recorded=false，不再記事件。"""
+    recorded, _ = give_feedback(get_quiz_or_abort(qid), qi, "report")
+    return jsonify(ok=True, recorded=recorded)
 
 
 @bp.post("/api/quizzes/<int:qid>/q/<int:qi>/feedback")
