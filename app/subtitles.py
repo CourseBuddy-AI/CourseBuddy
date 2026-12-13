@@ -123,8 +123,12 @@ def segment(cues: list[tuple[float, str]], max_pages: int, max_chars: int) -> tu
 
 
 def subtitle_pages(data: bytes) -> tuple[list[str], list[int]]:
+    return subtitle_pages_from_text(decode(data))
+
+
+def subtitle_pages_from_text(text: str) -> tuple[list[str], list[int]]:
     cfg = current_app.config
-    pages, starts = segment(parse_cues(decode(data)), cfg["UPLOAD_MAX_PAGES"], cfg["UPLOAD_MAX_CHARS_PER_PAGE"])
+    pages, starts = segment(parse_cues(text), cfg["UPLOAD_MAX_PAGES"], cfg["UPLOAD_MAX_CHARS_PER_PAGE"])
     if not any(pages):
         raise SubtitleError("no_text", "字幕檔裡沒有文字")
     return pages, starts
