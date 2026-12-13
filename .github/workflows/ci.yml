@@ -37,6 +37,19 @@ jobs:
       - run: pip install pip-audit==2.10.1
       - run: pip-audit -r requirements.txt --strict
 
+  sast:
+    # 程式碼掃描（SAST）：pip-audit 只看套件有沒有已知漏洞，bandit 看我們自己寫的程式
+    # （寫死的密鑰、shell 注入、不安全的反序列化、requests 沒有 timeout…）。
+    # 只擋中風險以上、而且中信心以上的問題，避免誤判卡住每個 PR；低風險的結果在 log 裡看得到。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install bandit==1.9.4
+      - run: bandit -r app -ll -ii
+
   smoke:
     # 用正式設定（APP_ENV=production）啟動 app，確認：
     #   1. 必要的 secret 都設好了（少了 SECRET_KEY / GOOGLE_CLIENT_ID，create_app 會直接報錯 → job 失敗）

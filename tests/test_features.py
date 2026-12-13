@@ -363,10 +363,29 @@ def test_report_and_retry_events(app, flags_file, as_):
     qid = new_quiz(betty, BETTY_MAT)["id"]
     answer(betty, qid, 0, wrong_choice(app, qid, 0))
     assert betty.post(f"/quizzes/{qid}/q/0/report").status_code == 302
-    assert betty.api_post(f"/api/quizzes/{qid}/q/0/report").get_json() == {"ok": True}
+    # 同一題再回報一次（換 API 送也一樣）：不再記事件
+    assert betty.api_post(f"/api/quizzes/{qid}/q/0/report").get_json() == {"ok": True, "recorded": False}
     answer(betty, qid, 0, answer_of(app, qid, 0))                                # 第二次作答
     ev = summary(app)["ai_quiz"]["on"]["events"]
-    assert ev["explanation_reported"] == 2 and ev["question_retry"] == 1
+    assert ev["explanation_reported"] == 1 and ev["question_retry"] == 1
+
+
+def test_report_needs_answer_and_counts_once(app, flags_file, as_):
+    """回報解析錯誤：沒作答 409；同一題重複送只算一次，H2 回報率護欄不會被一個人灌爆。"""
+    both_on(flags_file)
+    betty = as_("betty")
+    qid = new_quiz(betty, BETTY_MAT)["id"]
+    assert betty.api_post(f"/api/quizzes/{qid}/q/0/report").status_code == 409
+    assert betty.post(f"/quizzes/{qid}/q/0/report").status_code == 409
+    answer(betty, qid, 0, wrong_choice(app, qid, 0))
+    assert betty.api_post(f"/api/quizzes/{qid}/q/0/report").get_json() == {"ok": True, "recorded": True}
+    for _ in range(20):
+        assert betty.api_post(f"/api/quizzes/{qid}/q/0/report").get_json()["recorded"] is False
+        betty.post(f"/quizzes/{qid}/q/0/report")
+    ev = summary(app)["ai_quiz"]["on"]["events"]
+    assert ev["explanation_reported"] == 1 and ev["ai_report_error"] == 1
+    # 別人的題目：403
+    assert as_("ben").api_post(f"/api/quizzes/{qid}/q/0/report").status_code == 403
 
 
 def test_llm_call_is_recorded(app, flags_file, as_, monkeypatch):
