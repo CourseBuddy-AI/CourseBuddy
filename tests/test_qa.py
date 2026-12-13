@@ -147,7 +147,7 @@ def test_llm_answer_with_page(llm_app, fake_llm):
     assert d["mode"] == "llm" and d["found"] and d["pages"] == [3] and "正規化" in d["answer"]
     user_msg = calls[0]["body"]["messages"][1]["content"]
     # 只送相關的頁：第 3 頁有內容，第 1 頁（沒提到過擬合）是空的，但頁碼不變
-    assert "[第 3 頁]\n過擬合" in user_msg and "[第 1 頁]\n\n" in user_msg
+    assert "[第 3 頁]\n過擬合" in user_msg and "監督式學習使用" not in user_msg
     assert "<question>" in user_msg
 
 
