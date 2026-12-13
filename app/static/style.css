@@ -325,7 +325,7 @@ code { font-size:.92em; background:#f3f4f6; border-radius:4px; padding:0 4px; }
 .wm-rank { width:24px; height:24px; border-radius:50%; background:#d9462c; color:#fff; font-weight:700; font-size:13px;
   display:inline-flex; align-items:center; justify-content:center; flex:none; }
 .wm-what { flex:1; min-width:10em; display:flex; flex-direction:column; }
-.youtube-form { margin-top:16px; padding-top:16px; border-top:1px solid var(--line); }
+.media-form, .youtube-form { margin-top:16px; padding-top:16px; border-top:1px solid var(--line); }
 .demo-note { margin:8px 0 0; padding:6px 10px; border-radius:8px; background:#fff7ed; color:#9a3412; }
 .yt-seek { margin-left:6px; color:var(--brand); text-decoration:none; white-space:nowrap; }
 .wm-good { margin:12px 0 0; color:var(--ok); }

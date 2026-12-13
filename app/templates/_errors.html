@@ -12,6 +12,11 @@
 {%- set UPLOAD_ERRORS = {
   "no_file":        {"title": "還沒選檔案",           "hint": "按「選擇檔案」挑一份 PDF，再按上傳。"},
   "bad_extension":  {"title": "只能上傳 PDF 或字幕檔",   "hint": "PowerPoint 或 Word 的講義，先「另存新檔」成 PDF 再上傳；上課影片請上傳它的字幕檔（.srt 或 .vtt）。"},
+  "bad_media":      {"title": "這不是影片或錄音檔",      "hint": "支援 .mp4、.m4a、.mov、.mp3、.wav、.webm。手機錄的影片通常是 .mp4 或 .mov。"},
+  "media_too_large": {"title": "影音檔太大",            "hint": "只上傳一堂課的錄音，或先轉成 .m4a／.mp3 音檔再上傳，檔案會小很多。"},
+  "no_speech":      {"title": "聽不到內容",              "hint": "確認影片有聲音，或改上傳字幕檔（.srt／.vtt）。"},
+  "transcribe_failed": {"title": "語音轉文字失敗",       "hint": "等一下再試一次；一直失敗的話，改上傳字幕檔。"},
+  "transcribe_unavailable": {"title": "還沒接上語音轉文字服務", "hint": "先上傳字幕檔（.srt／.vtt），或貼 YouTube 連結。"},
   "bad_url":        {"title": "這不是 YouTube 影片網址",  "hint": "打開影片頁面，複製網址列的網址（youtube.com/watch?v=… 或 youtu.be/…）再貼上。"},
   "no_captions":    {"title": "這部影片沒有字幕",        "hint": "換一部有字幕的影片，或下載影片後用「上傳講義」上傳字幕檔。"},
   "captions_unavailable": {"title": "暫時抓不到 YouTube 字幕", "hint": "等一下再試，或先下載字幕檔（.srt／.vtt）上傳。"},
