@@ -399,3 +399,12 @@ code { font-size:.92em; background:#f3f4f6; border-radius:4px; padding:0 4px; }
 .ai-pages a { color:var(--muted); }
 .ai-section ul { margin:4px 0 4px; padding-left:22px; }
 .ai-section li { padding:2px 0; border:0; margin:0; background:none; }
+
+/* 講義問答（_qa.html） */
+.qa-form { display:flex; gap:8px; margin:6px 0 12px; }
+.qa-form input[type=text] { flex:1; min-width:0; }
+.qa-item { border-top:1px solid #e5e7eb; padding:10px 0; }
+.qa-q { font-weight:600; margin:0 0 4px; }
+.qa-a { margin:0 0 4px; }
+.qa-quotes { margin:4px 0 0; padding-left:18px; }
+.qa-note { margin:4px 0 0; }

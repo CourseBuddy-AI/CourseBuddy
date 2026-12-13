@@ -328,3 +328,5 @@ def init_app(app) -> None:
     app.register_blueprint(bp)
     app.jinja_env.globals["material_ai_cached"] = cached
     app.jinja_env.globals["material_ai_available"] = lambda: llm_configured(app.config)
+    from . import qa          # 講義問答（app/qa.py）掛在這裡，不用改 app/__init__.py
+    qa.init_app(app)
