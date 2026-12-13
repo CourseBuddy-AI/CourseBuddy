@@ -432,7 +432,8 @@ def test_spaced_reminder_full_cycle_day_1_3_7(app, flags_file, as_):
         assert r.status_code == 302 and f"/quizzes/{qid}" in r.headers["Location"]
         html = answer(betty, qid, 0, answer_of(app, qid, 0)).get_data(as_text=True)
         assert "這題的複習完成了一次" in html and item.stage == n
-    assert item.done and betty.get("/api/wrong").get_json() == []
+    # 第 1、3、7 天做完之後接著加強複習（間隔 4 天 × ease 2.5 = 10 天），詳見 tests/test_adaptive_review.py
+    assert not item.done and item.extra and item.next_due() == DAY0 + timedelta(days=17)
     ev = summary(app)["spaced_reminder"]["on"]["events"]
     assert ev["reminder_sent"] == 3 and ev["reminder_clicked"] == 3 and ev["review_completed"] == 3
 

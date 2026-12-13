@@ -13,6 +13,9 @@ ai_quiz（H2）
 
 spaced_reminder（H1）
 - ON ：答錯的題排在第 1、3、7 天複習；到期時收到「你有 N 題該複習了」，點進去重做
+       第 7 天也答對之後接著「加強複習」：間隔照這題的難易度（ease）拉長（4 天 × ease、再 × ease…），
+       超過 MASTERED_DAYS 天就算熟了、離開錯題本；答錯就從第 1 天重來，ease 也降低，之後的間隔拉長得比較慢。
+       加強複習不記 review_completed（H1 只看第 1、3、7 天，而且都在第 7 天之後，不影響 7 天回訪率）。
 - OFF：錯題只留在錯題本，沒有排程、沒有提醒
 - 發送：send_due_reminders()（`flask --app run send-reminders`，或 admin 按 /admin/reminders/run）
   每一則提醒在「發送前」都用 still_on() 再檢查一次 flag，OFF 就不送（TC5）
@@ -86,7 +89,8 @@ class Attempt:
 
 @dataclass
 class WrongItem:
-    """錯題本的一題。due = 第 1、3、7 天；stage = 已經完成幾次複習。"""
+    """錯題本的一題。due = 第 1、3、7 天（之後的加強複習會一個一個接在後面）；stage = 已經完成幾次複習。
+    ease = 間隔拉長的倍數，每答錯一次少 EASE_LAPSE；lapses = 答錯過幾次（第一次進錯題本不算）。"""
     user_id: str
     quiz_id: int
     qi: int
@@ -94,6 +98,19 @@ class WrongItem:
     due: list[date]
     stage: int = 0
     reminded_on: set[date] = field(default_factory=set)
+    ease: float = 2.5
+    lapses: int = 0
+
+    @property
+    def extra(self) -> bool:
+        """第 1、3、7 天的固定複習已經做完，現在是加強複習。"""
+        return self.stage >= len(REVIEW_OFFSETS)
+
+    def gap(self) -> int | None:
+        """下一次複習和上一次排定日期隔幾天（第 1 次複習回傳 None）。"""
+        if self.done or self.stage == 0:
+            return None
+        return (self.due[self.stage] - self.due[self.stage - 1]).days
 
     @property
     def done(self) -> bool:
@@ -104,6 +121,27 @@ class WrongItem:
 
     def is_due(self, today: date) -> bool:
         return not self.done and today >= self.due[self.stage]
+
+
+EASE_START = 2.5      # 新錯題的 ease
+EASE_LAPSE = 0.3      # 每答錯一次 ease 少這麼多
+EASE_MIN = 1.3        # ease 最低
+MASTERED_DAYS = 60    # 下一次間隔超過這麼多天就算熟了，不再排
+
+
+def next_interval(item: WrongItem) -> int:
+    """加強複習的間隔：上一段間隔 × ease（第一次是第 3→7 天的 4 天）。"""
+    last = (item.due[-1] - item.due[-2]).days if len(item.due) >= 2 else REVIEW_OFFSETS[-1]
+    return max(1, round(last * item.ease))
+
+
+def schedule_extra(item: WrongItem, day: date) -> bool:
+    """排下一次加強複習（從今天算）。間隔超過 MASTERED_DAYS 就不排，回傳 False（熟了）。"""
+    interval = next_interval(item)
+    if interval > MASTERED_DAYS:
+        return False
+    item.due.append(day + timedelta(days=interval))
+    return True
 
 
 class FeatureStore:
@@ -237,19 +275,33 @@ def record_answer(quiz: Quiz, qi: int, chosen: str) -> dict:
 
     key = (user.id, quiz.id, qi)
     item = fs().wrong.get(key)
-    review_completed = False
+    review_completed = mastered = False
     if not correct:
-        # 新的錯題，或複習時又答錯：從今天重新排第 1、3、7 天
-        fs().wrong[key] = WrongItem(user.id, quiz.id, qi, day, review_schedule(day))
+        # 新的錯題，或複習時又答錯：從今天重新排第 1、3、7 天；答錯過的題 ease 降低，之後的間隔拉長得比較慢
+        new = WrongItem(user.id, quiz.id, qi, day, review_schedule(day))
+        if item is not None:
+            new.ease, new.lapses = max(EASE_MIN, item.ease - EASE_LAPSE), item.lapses + 1
+        fs().wrong[key] = new
+        item = new
     elif item is not None and item.is_due(day):
+        fixed = not item.extra
         item.stage += 1
         review_completed = True
-        metrics.record("review_completed", "spaced_reminder", user=user)
+        if fixed:
+            # H1 只算第 1、3、7 天的複習；加強複習不記，實驗數字不變
+            metrics.record("review_completed", "spaced_reminder", user=user)
+        if item.done and enabled_for("spaced_reminder", user):
+            mastered = not schedule_extra(item, day)
     elif item is not None and not item.done and not enabled_for("spaced_reminder", user):
         # OFF 組沒有排程，在錯題本自己重做答對就算訂正完成
         item.stage = len(item.due)
-    return {"correct": correct, "answer": q["answer"], "chosen": chosen,
-            "retry": retry, "review_completed": review_completed}
+    out = {"correct": correct, "answer": q["answer"], "chosen": chosen,
+           "retry": retry, "review_completed": review_completed}
+    if enabled_for("spaced_reminder", user) and item is not None:
+        # 只給 ON 組看：下一次複習日期，或已經熟了
+        out["next_review"] = item.next_due()
+        out["mastered"] = mastered
+    return out
 
 
 def explanation_for(quiz: Quiz, qi: int) -> dict:
@@ -636,7 +688,8 @@ def api_feedback(qid: int, qi: int):
 def api_wrong():
     on = enabled_for("spaced_reminder", g.user)
     return jsonify([{"quiz_id": w.quiz_id, "index": w.qi, "wrong_on": w.wrong_on.isoformat(),
-                     **({"next_due": w.next_due().isoformat(), "stage": w.stage} if on else {})}
+                     **({"next_due": w.next_due().isoformat(), "stage": w.stage, "extra": w.extra,
+                         "gap_days": w.gap()} if on else {})}
                     for w in fs().wrong_of(g.user.id)])
 
 
