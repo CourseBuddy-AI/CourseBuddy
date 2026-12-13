@@ -17,6 +17,8 @@
   </form>
   <a class="btn" href="{{ url_for('features.wrong_book') }}">錯題本</a>
   {% set qs = quizzes_for(m) %}
+  {% if qs %}<a class="btn" href="{{ url_for('anki.export_material', mid=m.id) }}" download
+     title="把這份講義出過的題目下載成 Anki 閃卡">匯出到 Anki</a>{% endif %}
   {% if qs %}
   <ul class="materials">
     {% for q in qs|reverse %}
