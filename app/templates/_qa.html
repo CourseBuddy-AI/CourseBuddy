@@ -1,0 +1,30 @@
+{# 講義問答（app/qa.py）：只根據這份講義回答，每個答案都附出自第幾頁，點頁碼會展開那一頁。 #}
+{% macro page_name(p) %}{% if page_label is defined %}{{ page_label(m, p) }}{% else %}第 {{ p }} 頁{% endif %}{% endmacro %}
+<section class="card qa" id="qa">
+  <div class="pages-head">
+    <h2>問這份講義</h2>
+    <span class="muted small">只根據這份講義回答，講義沒寫的會告訴你找不到</span>
+  </div>
+  <form class="qa-form" method="post" action="{{ url_for('qa.ask_form', mid=m.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="text" name="q" maxlength="200" required placeholder="例如：過擬合有哪些對策？" aria-label="你的問題">
+    <button type="submit">問</button>
+  </form>
+  {% for r in qa_history(g.user.id, m.id) %}
+  <div class="qa-item">
+    <p class="qa-q">問：{{ r.question }}</p>
+    {% if not r.found %}
+      <p class="qa-a muted">這份講義裡找不到這個問題的答案。</p>
+    {% else %}
+      {% if r.answer %}<p class="qa-a">{{ r.answer }}</p>{% endif %}
+      <p class="qa-src small">出自：{% for p in r.pages %}<a href="#page-{{ p }}">{{ page_name(p) }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</p>
+      {% if r.quotes %}
+      <ul class="qa-quotes small">
+        {% for x in r.quotes %}<li><a href="#page-{{ x.page }}">{{ page_name(x.page) }}</a>：{{ x.text }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    {% endif %}
+    {% if r.note %}<p class="qa-note muted small">{{ r.note }}</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
