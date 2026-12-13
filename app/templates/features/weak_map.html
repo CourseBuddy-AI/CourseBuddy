@@ -31,6 +31,15 @@
     </li>
     {% endfor %}
   </ul>
+  {# 弱點練習：只從上面這幾頁出題（features.new_quiz 的 focus=weak）。 #}
+  <form method="post" action="{{ url_for('features.new_quiz', mid=m.id) }}" class="wm-focus"
+        data-busy="正在從你最弱的頁出題，請稍候…">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="focus" value="weak">
+    <input type="hidden" name="n" value="{{ config.QUIZ_QUESTIONS }}">
+    <button class="btn primary">只考這 {{ wm.weak|length }} 頁（{{ config.QUIZ_QUESTIONS }} 題）</button>
+    <span class="muted small">題目只從第 {% for p in wm.weak|sort(attribute='no') %}{{ p.no }}{% if not loop.last %}、{% endif %}{% endfor %} 頁出</span>
+  </form>
   {% else %}
   <p class="wm-good">目前作答的頁都答對了，繼續出題看看其他頁。</p>
   {% endif %}
