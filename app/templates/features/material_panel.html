@@ -21,6 +21,7 @@
   <ul class="materials">
     {% for q in qs|reverse %}
     <li><a href="{{ url_for('features.quiz_page', qid=q.id) }}">第 {{ loop.revindex }} 次出題（{{ q.questions|length }} 題）</a>
+        {% if q.focus_pages %}<span class="tag weak">弱點練習</span>{% endif %}
         <span class="tag gray">{{ q.created_on }}</span></li>
     {% endfor %}
   </ul>

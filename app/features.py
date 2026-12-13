@@ -69,6 +69,7 @@ class Quiz:
     questions: list[dict]          # question, options, answer, explanation, page, source
     source: str                    # "llm" / "stub"
     created_on: date
+    focus_pages: list[int] = field(default_factory=list)   # 弱點練習：只從這幾頁出題（空 = 整份講義）
 
 
 @dataclass
@@ -116,8 +117,8 @@ class FeatureStore:
         self.quota: Counter = Counter()            # (user_id, date) -> 今天出題次數
         self.feedback: dict[tuple[str, int, int], dict] = {}   # (user_id, quiz_id, qi) -> {"vote": up/down, "reported": bool}（#34）
 
-    def add_quiz(self, material_id, owner_id, questions, source, on) -> Quiz:
-        q = Quiz(next(self._ids), material_id, owner_id, questions, source, on)
+    def add_quiz(self, material_id, owner_id, questions, source, on, focus_pages=None) -> Quiz:
+        q = Quiz(next(self._ids), material_id, owner_id, questions, source, on, list(focus_pages or []))
         self.quizzes[q.id] = q
         return q
 
@@ -185,7 +186,8 @@ def question_count(raw) -> int:
     return min(n, cfg["QUIZ_MAX_QUESTIONS"])
 
 
-def create_quiz(material, n: int | None = None) -> Quiz:
+def create_quiz(material, n: int | None = None, focus_pages: list[int] | None = None) -> Quiz:
+    """focus_pages 有給時只從那幾頁出題（弱點練習）。其他頁換成空字串而不是拿掉，頁碼才對得上。"""
     cfg = current_app.config
     n = n or cfg["QUIZ_QUESTIONS"]
     key = (g.user.id, today())
@@ -193,7 +195,11 @@ def create_quiz(material, n: int | None = None) -> Quiz:
         raise QuotaExceeded
     budget_left = metrics.get().cost_today("ai_quiz") <= cfg["LLM_DAILY_BUDGET_USD"]
     seed = len(fs().quizzes_of(g.user.id, material.id))   # 同一份講義再出一次，選項順序不同
-    questions, source, usage = make_quiz(material.pages, cfg, seed=seed,
+    pages = material.pages
+    if focus_pages:
+        keep = set(focus_pages)
+        pages = [text if no in keep else "" for no, text in enumerate(material.pages, start=1)]
+    questions, source, usage = make_quiz(pages, cfg, seed=seed,
                                          n=n, budget_left=budget_left)
     fs().quota[key] += 1
     if usage:      # 成功或失敗都記：失敗的呼叫一樣花錢（#35 review）
@@ -202,9 +208,9 @@ def create_quiz(material, n: int | None = None) -> Quiz:
                                 input_tokens=usage["gen_ai.usage.input_tokens"],
                                 output_tokens=usage["gen_ai.usage.output_tokens"],
                                 latency_ms=usage["latency_ms"], cost_usd=usage["cost_usd"])
-    quiz = fs().add_quiz(material.id, g.user.id, questions, source, today())
-    current_app.logger.info("quiz created uid=%s material=%s quiz=%s source=%s n=%d",
-                            g.user.id, material.id, quiz.id, source, len(questions))
+    quiz = fs().add_quiz(material.id, g.user.id, questions, source, today(), focus_pages)
+    current_app.logger.info("quiz created uid=%s material=%s quiz=%s source=%s n=%d focus=%s",
+                            g.user.id, material.id, quiz.id, source, len(questions), focus_pages or "all")
     return quiz
 
 
@@ -350,18 +356,36 @@ def _was_wrong_before(a: Attempt) -> bool:
 # =====================================================================
 # 頁面路由
 # =====================================================================
+class NoWeakPages(Exception):
+    pass
+
+
+def weak_focus(m) -> list[int]:
+    """弱點練習要考哪幾頁：弱點地圖「最需要加強」的那幾頁（只看這個人自己的作答）。還沒答錯過就丟 NoWeakPages。"""
+    wm = weak_map(m)
+    if not wm or not wm["weak"]:
+        raise NoWeakPages
+    return sorted(p["no"] for p in wm["weak"])
+
+
 @bp.post("/materials/<int:mid>/quiz")
 @login_required
 def new_quiz(mid: int):
     m = get_material_or_abort(mid)
     try:
-        quiz = create_quiz(m, question_count(request.form.get("n")))
+        focus = weak_focus(m) if request.form.get("focus") == "weak" else None
+    except NoWeakPages:
+        flash("這份講義你還沒有答錯過的頁，先用整份講義出題練習看看", "error")
+        return redirect(url_for("main.material", mid=mid))
+    try:
+        quiz = create_quiz(m, question_count(request.form.get("n")), focus)
     except QuotaExceeded:
         flash(f"今天的出題次數已達上限（{current_app.config['QUIZ_DAILY_LIMIT']} 次），明天就能再出題；"
               "已經出好的題目和錯題本還是可以用。", "error")
         return redirect(url_for("main.material", mid=mid))
     if not quiz.questions:
-        flash("這份講義抓不到可以出題的內容，換一份有文字的講義試試", "error")
+        flash("你最弱的那幾頁抓不到可以出題的內容，用整份講義出題試試" if focus else
+              "這份講義抓不到可以出題的內容，換一份有文字的講義試試", "error")
         return redirect(url_for("main.material", mid=mid))
     return redirect(url_for("features.quiz_page", qid=quiz.id))
 
@@ -538,6 +562,7 @@ def _same_site(url: str | None) -> bool:
 # =====================================================================
 def _public(quiz: Quiz) -> dict:
     return {"id": quiz.id, "material_id": quiz.material_id, "source": quiz.source,
+            "focus_pages": quiz.focus_pages,
             "questions": [{"index": i, "question": q["question"], "options": q["options"]}
                           for i, q in enumerate(quiz.questions)]}
 
@@ -548,7 +573,11 @@ def api_new_quiz(mid: int):
     m = get_material_or_abort(mid)
     body = request.get_json(silent=True) or {}
     try:
-        quiz = create_quiz(m, question_count(body.get("n", request.form.get("n"))))
+        focus = weak_focus(m) if body.get("focus", request.form.get("focus")) == "weak" else None
+    except NoWeakPages:
+        return jsonify(error="no_weak_pages", status=409), 409
+    try:
+        quiz = create_quiz(m, question_count(body.get("n", request.form.get("n"))), focus)
     except QuotaExceeded:
         return jsonify(error="quota_exceeded", status=429,
                        limit=current_app.config["QUIZ_DAILY_LIMIT"]), 429

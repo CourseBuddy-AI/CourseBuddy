@@ -8,6 +8,7 @@
   <div class="quiz-head">
     <h1>練習題</h1>
     <span class="tag {{ 'ai' if quiz.source == 'llm' else 'gray' }}">{{ '由 AI 出題' if quiz.source == 'llm' else '規則式題目（尚未設定 LLM）' }}</span>
+    {% if quiz.focus_pages %}<span class="tag weak">弱點練習：第 {{ quiz.focus_pages|join('、') }} 頁</span>{% endif %}
   </div>
   <p class="muted small">共 {{ quiz.questions|length }} 題。可以每題按「送出」馬上知道對錯，也可以全部作答後在最下面「整份送出」。
     {% if items|length < quiz.questions|length %}<a href="{{ url_for('features.quiz_page', qid=quiz.id) }}">看全部題目</a>{% endif %}</p>

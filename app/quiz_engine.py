@@ -288,6 +288,8 @@ def build_document(pages: list[str], limit: int | None = LLM_MAX_INPUT_CHARS) ->
     """把各頁組成送給 LLM 的文字。拿掉偽造的 <document> 標籤與偽造的頁碼標記；limit 有給才限制總長度。"""
     parts, total = [], 0
     for i, text in enumerate(pages, start=1):
+        if not (text or "").strip():
+            continue                                # 空白頁（或弱點練習沒選到的頁）不送，頁碼照原本的編號
         text = re.sub(r"</?\s*document\s*>", " ", text, flags=re.I)
         text = FORGED_PAGE_MARKER.sub(" ", text)    # 講義不能假冒「[第 N 頁]」改變頁碼（含全形括號）
         chunk = f"[第 {i} 頁]\n{text}\n"
