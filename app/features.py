@@ -713,6 +713,8 @@ def init_app(app) -> None:
     app.config.setdefault("LLM_DAILY_BUDGET_USD", 1.00)   # flags.py 也有同一個預設
     app.extensions["features"] = FeatureStore()
     app.register_blueprint(bp)
+    from . import anki                    # 匯出到 Anki（app/anki.py）跟著作答功能一起掛上
+    anki.init_app(app)
     from . import analysis              # H1/H2 判定（#18），掛在 features 底下，不用改 __init__.py
     analysis.init_app(app)
     app.jinja_env.globals.update(

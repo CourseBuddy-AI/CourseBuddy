@@ -18,6 +18,8 @@
     <a class="chip{{ ' on' if only_mid == grp.id }}" href="{{ url_for('features.wrong_book', m=grp.id, **base_args) }}">{{ grp.title }} <small>{{ grp.total }}</small></a>
     {% endfor %}
     {% set mode_args = dict(request.args) %}{% set _ = mode_args.pop('hide', none) %}
+    <a class="chip" href="{{ url_for('anki.export_wrong', **({'m': only_mid} if only_mid is not none else {})) }}" download
+       title="下載成 Anki 可以匯入的文字檔（檔案 → 匯入）">匯出到 Anki{% if only_mid is not none %}（這份講義）{% endif %}</a>
     <a class="chip mode{{ ' on' if hide }}" href="{{ url_for('features.wrong_book', **(mode_args if hide else dict(mode_args, hide='1'))) }}">{{ '✓ 測驗模式：答案已遮住' if hide else '測驗模式（先遮答案）' }}</a>
   </nav>
   {% endif %}
