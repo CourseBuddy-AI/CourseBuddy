@@ -75,3 +75,12 @@ flag 怎麼分組、rollout 和 kill switch 請看賴的 [`docs/ops/feature-flag
 
 OFF 就是現在的產品，學生不會覺得少了什麼。ON 的區塊都加了 `data-flag="..."`，賴的 TC1 用它檢查 OFF 時畫面上真的沒有這些區塊。
 藏起來只是畫面上的事，伺服器端還有 `feature_required` 擋 API（陳儀珊、賴負責）。
+
+## 資料保存與 demo 用模擬資料（陳儀珊，#68）
+
+- **快照**：資料只放在記憶體，重開系統就沒了。實驗結果頁的「存一份報告快照」和停掉系統（Ctrl+C）時，
+  會把 3 天、7 天的報告與 AI 解析回饋數寫到 `experiment-snapshots/`（不進版控）。檔名結尾 `-real` 或 `-simulated`。
+- **模擬資料**：非 production 時，admin 可以在實驗結果頁按「產生模擬資料（demo 用）」，
+  用 `bucket()` 依 rollout 50% 分組，產生模擬 beta_tester 的作答與回饋，跑同一套 `experiment_stats()` 和 `evaluate()`。
+  ON / OFF 的差距是 `app/experiment_sim.py` 裡 `DEFAULT_PARAMS` 的假設，不是量到的結果。
+  產生後每一頁頂端都有紅色「含模擬資料」橫幅，`report.json` 與快照都帶 `simulated`，簡報引用時也要標明是模擬資料。

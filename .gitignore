@@ -12,3 +12,6 @@ venv/
 .vscode/
 .idea/
 .DS_Store
+
+# 實驗報告快照（experiment_sim.py）：含實驗數據，不進版控
+experiment-snapshots/

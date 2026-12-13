@@ -5,6 +5,7 @@
 - app/features.py   Juinn：作答、AI 解析、第 1/3/7 天提醒
 - app/upload.py     林：PDF 上傳
 - app/material_ai.py 陳：講義頁「用 AI 整理整份講義」
+- app/experiment_sim.py 陳儀珊：實驗資料快照、demo 用的模擬資料（只限非 production）
 檔案還不存在時直接略過，所以每個人可以各自合併，不會互相卡住。
 """
 from __future__ import annotations
@@ -22,7 +23,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from .auth import csrf_protect, csrf_token, load_user
 from .store import Store
 
-OPTIONAL_MODULES = ("app.flags", "app.features", "app.upload", "app.material_ai")
+OPTIONAL_MODULES = ("app.flags", "app.features", "app.upload", "app.material_ai", "app.experiment_sim")
 
 
 def _env_config() -> dict:

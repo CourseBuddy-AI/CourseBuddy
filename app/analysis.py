@@ -158,7 +158,9 @@ def admin_report():
     days = request.args.get("days", "7")
     if days not in ("3", "7"):
         return jsonify(error="days must be 3 or 7"), 400
-    return jsonify(report(int(days)))
+    from .experiment_sim import sim_info
+    # 含模擬資料時一定帶 simulated（模擬參數），拿 JSON 做圖的人才不會把它當成真實結果
+    return jsonify({**report(int(days)), "simulated": sim_info()})
 
 
 @bp.get("/admin/experiment")
