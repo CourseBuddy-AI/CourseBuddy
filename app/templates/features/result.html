@@ -12,6 +12,8 @@
   <div class="verdict ok">
     <h2>答對了！</h2>
     {% if result.review_completed %}<p class="small">這題的複習完成了一次。</p>{% endif %}
+    {% if result.mastered %}<p class="small">這題已經熟了，不再排複習。</p>
+    {% elif result.review_completed and result.next_review %}<p class="small">下次複習：{{ result.next_review.month }}/{{ result.next_review.day }}，間隔拉長了。</p>{% endif %}
   </div>
   {% else %}
   <div class="verdict bad">

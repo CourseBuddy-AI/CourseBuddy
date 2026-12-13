@@ -10,20 +10,16 @@
   {% elif card.count %}
     <div class="reminder-head">
       <h2>你有 {{ card.count }} 題該複習了</h2>
-      <span class="muted small">答錯後第 {{ review_offsets|join('、') }} 天各複習一次</span>
+      <span class="muted small">答錯後第 {{ review_offsets|join('、') }} 天各複習一次，之後答對就把間隔拉長</span>
     </div>
     <ul class="due-list">
     {% for w, question in card.rows %}
       <li>
         <div class="due-main">
           <span class="due-q">{{ question }}</span>
-          <span class="stages" aria-label="第 {{ w.stage + 1 }} 次複習，共 {{ review_offsets|length }} 次">
-          {% for d in review_offsets %}
-            <span class="stage{{ ' done' if loop.index0 < w.stage }}{{ ' now' if loop.index0 == w.stage }}">第 {{ d }} 天</span>
-          {% endfor %}
-          </span>
+          {% include "features/_stages.html" %}
         </div>
-        <a class="btn small primary" href="{{ url_for('features.review_click', qid=w.quiz_id, qi=w.qi) }}">第 {{ w.stage + 1 }} 次複習：重做這題</a>
+        <a class="btn small primary" href="{{ url_for('features.review_click', qid=w.quiz_id, qi=w.qi) }}">{% if w.extra %}加強複習：重做這題{% else %}第 {{ w.stage + 1 }} 次複習：重做這題{% endif %}</a>
       </li>
     {% endfor %}
     </ul>

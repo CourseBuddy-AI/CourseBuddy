@@ -45,10 +45,8 @@
       <span class="muted small">{{ w.wrong_on.month }}/{{ w.wrong_on.day }} 答錯</span>
       {% if remind_on %}
         {% if it.due %}<span class="wb-badge due">該複習了</span>
-        {% else %}<span class="wb-badge">下次複習 {{ w.next_due().month }}/{{ w.next_due().day }}</span>{% endif %}
-        <span class="stages" aria-label="第 {{ w.stage + 1 }} 次複習，共 {{ review_offsets|length }} 次">
-        {% for d in review_offsets %}<span class="stage{{ ' done' if loop.index0 < w.stage }}{{ ' now' if loop.index0 == w.stage }}">第 {{ d }} 天</span>{% endfor %}
-        </span>
+        {% else %}<span class="wb-badge">下次複習 {{ w.next_due().month }}/{{ w.next_due().day }}{% if w.extra %}（間隔 {{ w.gap() }} 天）{% endif %}</span>{% endif %}
+        {% include "features/_stages.html" %}
       {% endif %}
     </header>
     <p class="wb-q">{{ q.question }}</p>
@@ -88,7 +86,7 @@
 
     <footer class="wb-actions">
       {% if it.due %}
-      <a class="btn small primary" href="{{ url_for('features.review_click', qid=w.quiz_id, qi=w.qi) }}">第 {{ w.stage + 1 }} 次複習：重做這題</a>
+      <a class="btn small primary" href="{{ url_for('features.review_click', qid=w.quiz_id, qi=w.qi) }}">{% if w.extra %}加強複習：重做這題{% else %}第 {{ w.stage + 1 }} 次複習：重做這題{% endif %}</a>
       {% else %}
       <a class="btn small" href="{{ url_for('features.quiz_page', qid=w.quiz_id, q=w.qi) }}">重做</a>
       {% endif %}
