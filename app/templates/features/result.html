@@ -33,7 +33,7 @@
     <p>{{ expl.explanation }}</p>
     <div class="explain-foot">
       {% if expl.page %}
-      <a class="source" href="{{ url_for('main.material', mid=expl.material_id) }}#page-{{ expl.page }}">出自講義第 {{ expl.page }} 頁<span aria-hidden="true"> →</span></a>
+      <a class="source" href="{{ url_for('main.material', mid=expl.material_id) }}#page-{{ expl.page }}">出自{{ page_label(expl.material_id, expl.page) }}<span aria-hidden="true"> →</span></a>
       {% endif %}
     </div>
     {# 回饋（#34）：👍／👎 每題一次、回報錯誤一次。沒有 JS 時是一般表單；feedback.js 會改成不換頁送出。

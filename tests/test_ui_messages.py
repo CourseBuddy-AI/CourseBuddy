@@ -58,8 +58,8 @@ def test_bad_extension_shows_friendly_box_once(app):
     assert r.status_code == 302
     html = alice.get("/").get_data(as_text=True)
     assert 'data-reason="bad_extension"' in html
-    assert "只能上傳 PDF" in html and "另存新檔" in html
-    assert html.count("只接受 .pdf 檔") == 1                     # upload.py 的原始訊息只出現在卡片裡
+    assert "只能上傳 PDF 或字幕檔" in html and "另存新檔" in html
+    assert html.count("只接受 .pdf 講義") == 1                     # upload.py 的原始訊息只出現在卡片裡
     assert 'class="flash"' not in html                           # 頁面頂端的黃色提示不重複顯示
 
 

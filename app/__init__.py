@@ -23,7 +23,8 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from .auth import csrf_protect, csrf_token, load_user
 from .store import Store
 
-OPTIONAL_MODULES = ("app.flags", "app.features", "app.upload", "app.material_ai", "app.experiment_sim")
+OPTIONAL_MODULES = ("app.flags", "app.features", "app.upload", "app.subtitles", "app.material_ai",
+                    "app.experiment_sim")
 
 
 def _env_config() -> dict:

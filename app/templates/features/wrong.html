@@ -71,7 +71,7 @@
       <section class="explain wb-explain" data-flag="ai_quiz">
         <div class="explain-head"><h3>AI 解析</h3><span class="beta">Beta</span></div>
         <p>{{ q.explanation }}</p>
-        {% if q.page %}<a class="source" href="{{ url_for('main.material', mid=it.quiz.material_id) }}#page-{{ q.page }}">出自講義第 {{ q.page }} 頁<span aria-hidden="true"> →</span></a>{% endif %}
+        {% if q.page %}<a class="source" href="{{ url_for('main.material', mid=it.quiz.material_id) }}#page-{{ q.page }}">出自{{ page_label(it.quiz.material_id, q.page) }}<span aria-hidden="true"> →</span></a>{% endif %}
       </section>
       {% endif %}
     {% endmacro %}

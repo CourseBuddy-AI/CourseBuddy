@@ -9,7 +9,7 @@
 <section class="ai-section">
   <div class="ai-section-head">
     {% if s.heading %}<h4>{{ s.heading }}</h4>{% endif %}
-    {% if s.pages %}<span class="ai-pages">出自 {% for p in s.pages %}<a href="#page-{{ p }}">第 {{ p }} 頁</a>{% if not loop.last %}、{% endif %}{% endfor %}</span>{% endif %}
+    {% if s.pages %}<span class="ai-pages">出自 {% for p in s.pages %}<a href="#page-{{ p }}">{{ page_label(m, p, short=True) }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</span>{% endif %}
   </div>
   {% if s.points %}<ul class="sym">{% for pt in s.points %}<li>{{ pt }}</li>{% endfor %}</ul>{% endif %}
   {% if s.table %}

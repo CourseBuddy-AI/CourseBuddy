@@ -22,14 +22,15 @@
   <label class="dropzone">
     <span class="dz-badge" aria-hidden="true">PDF</span>
     <span class="dz-text">
-      <strong>選擇講義 PDF</strong>
+      <strong>選擇講義 PDF 或影片字幕（.srt／.vtt）</strong>
       <span class="dz-file muted small" data-empty="還沒選檔案">還沒選檔案</span>
     </span>
-    <input type="file" name="file" accept=".pdf,application/pdf" required>
+    <input type="file" name="file" accept=".pdf,application/pdf,.srt,.vtt,text/vtt" required>
   </label>
   <p class="dz-warn small" hidden></p>
   <ul class="limits" aria-label="上傳限制">
     <li>要有文字層</li>
+    <li>影片只要字幕檔</li>
     <li>最大 {{ (config.UPLOAD_MAX_BYTES // 1048576) or 1 }} MB</li>
     <li>最多 {{ config.UPLOAD_MAX_PAGES }} 頁</li>
     <li>每天 {{ config.UPLOAD_DAILY_LIMIT }} 次</li>
