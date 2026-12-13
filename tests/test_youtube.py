@@ -82,9 +82,10 @@ def test_form_success_redirects_to_material(app, as_):
     assert "第 8 週錄影" in html and "示範字幕" in html
 
 
-def test_dashboard_shows_youtube_form(app, as_):
+def test_dashboard_shows_link_form(app, as_):
+    # 欄位改成「課程相關連結」（app/links.py）；YouTube 連結會從那裡轉給這個模組，/materials/youtube 也還在
     html = as_("alice").get("/").get_data(as_text=True)
-    assert 'action="/materials/youtube"' in html and "示範模式" in html
+    assert 'action="/materials/link"' in html and "課程相關連結" in html and "示範模式" in html
 
 
 def test_unknown_provider_is_unavailable(app, as_):

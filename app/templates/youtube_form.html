@@ -1,11 +1,11 @@
-{# 貼 YouTube 連結（app/youtube.py）。由 dashboard.html include；錯誤訊息和上傳共用 upload_form.html 的卡片。 #}
-<form method="post" action="{{ url_for('youtube.youtube_form') }}" class="upload youtube-form"
-      data-busy="正在抓字幕，請稍候…">
+{# 貼課程相關連結（app/links.py；YouTube 交給 app/youtube.py）。由 dashboard.html include；錯誤訊息和上傳共用 upload_form.html 的卡片。 #}
+<form method="post" action="{{ url_for('links.link_form') }}" class="upload youtube-form link-form"
+      data-busy="正在讀取連結，請稍候…">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <label class="field">
-    <span>或貼上課影片的 YouTube 連結 <span class="muted small">用影片字幕出題，出處會跳到影片那一秒</span></span>
-    <input type="url" name="url" maxlength="300" required placeholder="https://www.youtube.com/watch?v=…">
+    <span>或貼上課程相關連結 <span class="muted small">YouTube 等影片、課程網頁、講義 PDF 或字幕檔（.srt／.vtt）的網址</span></span>
+    <input type="url" name="url" maxlength="500" required placeholder="https://…">
   </label>
-  {% if config.YOUTUBE_CAPTIONS_PROVIDER == "demo" %}<p class="muted small">目前是示範模式：會放一份固定的示範字幕，還沒真的去 YouTube 抓。</p>{% endif %}
-  <button class="btn block" type="submit">用 YouTube 影片出題</button>
+  {% if config.YOUTUBE_CAPTIONS_PROVIDER == "demo" %}<p class="muted small">影片連結目前是示範模式：會放一份固定的示範字幕，還沒真的去影片網站抓。網頁、PDF 和字幕檔會真的讀取內容。</p>{% endif %}
+  <button class="btn block" type="submit">用這個連結出題</button>
 </form>

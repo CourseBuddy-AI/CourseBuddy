@@ -11,7 +11,7 @@
   <p class="back"><a href="{{ url_for('main.dashboard') }}">← 我的講義</a></p>
   <h1>{{ m.title }}</h1>
   <p class="muted small">
-    {% if m.source_url %}來源：<a href="{{ m.source_url }}" target="_blank" rel="noopener noreferrer">在 YouTube 看影片</a> · {% elif m.filename %}來源檔案：{{ m.filename }} · {% endif %}{% if is_video is defined and is_video(m) %}影片字幕，共 {{ m.pages|length }} 段{% else %}共 {{ m.pages|length }} 頁{% endif %}
+    {% if m.source_url %}來源：<a href="{{ m.source_url }}" target="_blank" rel="noopener noreferrer">{{ source_label(m) if source_label is defined else "在 YouTube 看影片" }}</a>{% if m.filename and "沒有" in m.filename %}（{{ m.filename }}）{% endif %} · {% elif m.filename %}來源檔案：{{ m.filename }} · {% endif %}{% if is_video is defined and is_video(m) %}影片字幕，共 {{ m.pages|length }} 段{% else %}共 {{ m.pages|length }} 頁{% endif %}
   </p>
   {% if m.demo %}<p class="demo-note small" role="note">示範內容：這份逐字稿是系統內建的示範資料，還沒接上真的字幕或語音轉文字服務。</p>{% endif %}
 </section>
