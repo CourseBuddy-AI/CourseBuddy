@@ -858,3 +858,22 @@ def test_delete_material_without_database(app, flags_file, as_):
     assert not any(k[1] == gone for k in fs.wrong)
     assert betty.get(f"/materials/{BETTY_MAT}").status_code == 404
     assert betty.get("/wrong").status_code == 200
+
+
+def test_delete_account_without_database(app, flags_file, as_):
+    """沒接資料庫時，刪帳號會清掉記憶體裡這個人的講義、測驗、作答與錯題；別人的資料不受影響。"""
+    both_on(flags_file)
+    betty, alice = as_("betty"), as_("alice")
+    gone = make_wrong(app, betty)
+    kept = make_wrong(app, alice, ALICE_MAT)
+    betty.post("/reminders/off")
+    assert "刪除我的帳號" in betty.get("/").get_data(as_text=True)
+    assert "刪除我的帳號" not in as_("admin").get("/").get_data(as_text=True)
+    r = betty.post("/account/delete")
+    assert r.status_code == 302 and "/login" in r.headers["Location"]
+    fs, st = fstore(app), app.extensions["store"]
+    assert "betty" not in st.users and BETTY_MAT not in st.materials and ALICE_MAT in st.materials
+    assert gone not in fs.quizzes and kept in fs.quizzes and ("alice", kept, 0) in fs.wrong
+    assert all(a.user_id != "betty" for a in fs.attempts) and not any(k[0] == "betty" for k in fs.wrong)
+    assert "betty" not in fs.reminders_off and not any(k[0] == "betty" for k in fs.quota)
+    assert betty.get("/").status_code == 302                       # 舊的 session 已經沒用

@@ -16,12 +16,16 @@
    ```sql
    CREATE DATABASE coursebuddy CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
    CREATE USER 'coursebuddy'@'localhost' IDENTIFIED BY '自己設一個密碼';
-   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, TRIGGER, REFERENCES
+   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, TRIGGER, REFERENCES,
+         CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EXECUTE
        ON coursebuddy.* TO 'coursebuddy'@'localhost';
    ```
 
-   程式只用到 SELECT／INSERT／UPDATE／DELETE；其他權限是給 `init-db` 建表與觸發程序用的，建好之後可以收回：
-   `REVOKE CREATE, ALTER, INDEX, DROP, TRIGGER, REFERENCES ON coursebuddy.* FROM 'coursebuddy'@'localhost';`
+   程式只用到 SELECT／INSERT／UPDATE／DELETE；其他權限是給 `init-db` 建表、視圖、觸發程序與預存程序用的，建好之後可以收回：
+   `REVOKE CREATE, ALTER, INDEX, DROP, TRIGGER, REFERENCES, CREATE VIEW, CREATE ROUTINE, ALTER ROUTINE ON coursebuddy.* FROM 'coursebuddy'@'localhost';`
+
+   已經照舊版說明建好帳號的話，補上新的權限再執行一次 `init-db`（會建立新的 `upload_usage` 表和預存程序）：
+   `GRANT CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EXECUTE ON coursebuddy.* TO 'coursebuddy'@'localhost';`
 
 2. 在 `.env` 加一行（密碼只放本機 `.env`，不要 commit）：
 
@@ -45,7 +49,7 @@
 | 動作 | 表 |
 |---|---|
 | Google 登入的新使用者、改角色、登出 | users |
-| 上傳 PDF／字幕、YouTube、網頁連結 | materials、material_pages |
+| 上傳 PDF／字幕、YouTube、網頁連結 | materials、material_pages，以及當天的上傳次數 upload_usage |
 | AI 整理講義 | material_summaries |
 | 出題（含弱點練習的頁碼） | quizzes、quiz_focus_pages、questions、question_options |
 | 作答 | attempts、wrong_items、review_schedule（同一個 transaction；見下面「錯題本」） |
@@ -53,6 +57,7 @@
 | 複習提醒、關閉提醒 | reminders、users.reminder_enabled |
 | 問這份講義 | qa_logs、qa_citations |
 | 刪除講義（講義頁的「刪除這份講義」） | `DELETE FROM materials`，其他表由外鍵 `ON DELETE CASCADE` 一起刪掉 |
+| 刪除帳號（首頁最下面的「刪除我的帳號」） | `DELETE FROM users`，自己的資料由 `ON DELETE CASCADE` 刪掉；flag_audit、experiment_events、llm_calls 由 `ON DELETE SET NULL` 留下匿名紀錄 |
 | 功能旗標變更、kill switch | feature_flags、flag_allowlist、flag_audit（flags.json 仍是正本） |
 | LLM 呼叫、實驗事件 | llm_calls、experiment_events |
 
@@ -64,14 +69,62 @@ Admin 實驗頁產生的模擬使用者與作答（experiment_sim）只放在記
 
 | 視圖 | 用途 |
 |---|---|
-| `v_next_review` | 每筆錯題下一次還沒完成的複習（提醒功能每天查這個就知道要通知誰） |
+| `v_next_review` | 每筆錯題下一次還沒完成的複習。錯題本頁面的「該複習」直接查這個視圖（`Repo.due_reviews`） |
 | `v_quiz_quota` | 每人每天已出幾份測驗、還能出幾份（上限 20；不另存計數器） |
+
+## 預存程序
+
+`sp_learning_report(使用者, 日期)`：某位使用者到某一天為止的學習報告，每份講義一列（測驗數、作答數、答對率、錯題數、今天該複習幾題）。
+app 本身不呼叫它（CI 的 SQLite 沒有預存程序），是給報告與管理者查詢用的：
+
+```sql
+CALL sp_learning_report('alice', '2026-12-13');
+```
+
+## 每日上傳次數（upload_usage）
+
+每人每天最多上傳 `UPLOAD_DAILY_LIMIT` 次（預設 10）。接資料庫後計數放在 `upload_usage`，重開伺服器不會歸零，
+開多個 worker 也共用同一個計數。檢查和加一是同一句：
+
+```sql
+UPDATE upload_usage SET used = used + 1
+ WHERE user_id = ? AND used_on = ? AND used < 上限;   -- 影響 1 列 = 可以上傳；0 列 = 已達上限
+```
+
+兩個上傳同時進來時，InnoDB 會鎖住這一列讓第二個等第一個做完，所以不會兩個都看到「還沒滿」而一起超過上限。
+上傳失敗會把次數退回（`used = used - 1`）。舊日期的列不會自動刪，一人一天一列，量很小。
+
+## 連線池與開機同步
+
+- MySQL 連線用完放回連線池（最多 5 條）重複使用，下次拿出來先 `ping` 確認還連著；交易出錯的連線直接關掉不放回去。
+  不用每個請求都重新連線，速度快很多。
+- 開機時用 `flags.json` 同步 `feature_flags`。如果兩次開機之間有人改了 `flags.json`，
+  稽核紀錄會寫一筆，原因是「[開機同步] 依 flags.json 更新」，看得出是哪次開機改的。
+  連線放回池子前會把 `@change_reason` 清掉，不會讓下一個請求沿用上一個原因。
+
+## 唯讀報表帳號與備份
+
+給助教或做報表的人一個只能讀的帳號，看不到也改不到其他東西：
+
+```sql
+CREATE USER 'cb_report'@'localhost' IDENTIFIED BY '自己設一個密碼';
+GRANT SELECT ON coursebuddy.v_next_review  TO 'cb_report'@'localhost';
+GRANT SELECT ON coursebuddy.v_quiz_quota   TO 'cb_report'@'localhost';
+GRANT EXECUTE ON PROCEDURE coursebuddy.sp_learning_report TO 'cb_report'@'localhost';
+```
+
+備份與還原（`--routines --triggers` 才會連預存程序與觸發程序一起備份；`--single-transaction` 不鎖表）：
+
+```
+mysqldump -u root -p --single-transaction --routines --triggers coursebuddy > coursebuddy_backup.sql
+mysql -u root -p coursebuddy < coursebuddy_backup.sql
+```
 
 ## 報告第六章的示範資料與查詢
 
 - `db/seed_report.sql`：5 位使用者、5 份教材、5 份測驗、12 題、20 筆作答（11 筆答對）、回饋、提醒、問答、旗標、實驗事件、AI 呼叫紀錄。
   只新增作答；錯題本與複習排程由觸發程序產生。「今天」固定當作 2026-12-13。
-- `db/report_queries.sql`：報告 6.2～6.12 的查詢（MySQL 語法），每段開頭的編號對應報告小節。
+- `db/report_queries.sql`：報告 6.2～6.15 的查詢（MySQL 語法），每段開頭的編號對應報告小節。
 
 在一個新的資料庫上：
 

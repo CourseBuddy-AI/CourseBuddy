@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 
 from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template,
-                   request, url_for)
+                   request, session, url_for)
 
 from .auth import (end_session, get_material_or_abort, login_required, role_required,
                    safe_next, start_session)
@@ -235,6 +235,37 @@ def delete_material(mid: int):
     current_app.logger.warning("material deleted uid=%s material=%s quizzes=%s", g.user.id, m.id, quizzes)
     flash(f"已刪除「{m.title}」和它的 {len(quizzes)} 份測驗、作答紀錄與錯題。")
     return redirect(url_for("main.dashboard"))
+
+
+@bp.post("/account/delete")
+@login_required
+def delete_account():
+    """刪除自己的帳號：講義、測驗、作答、錯題本、問答、上傳次數全部一起刪掉，刪除後無法復原。
+    有資料庫時只要 DELETE users 一列，其他表由外鍵 ON DELETE CASCADE 刪掉；
+    稽核紀錄、實驗事件、LLM 呼叫紀錄是 ON DELETE SET NULL，留下統計但不再對應到這個人。
+    管理者不能刪自己（避免系統裡沒有管理者）。"""
+    user = g.user
+    if user.role == "admin":
+        flash("管理者帳號不能在這裡刪除。")
+        return redirect(url_for("main.dashboard"))
+    if store().db:
+        store().db.delete_user(user.id)
+    from .features import remove_material_data, remove_user_data   # 放這裡避免循環 import
+    material_ai = current_app.extensions.get("material_ai", {})
+    qa = current_app.extensions.get("qa", {})
+    for m in store().materials_of(user.id):
+        remove_material_data(m.id)
+        material_ai.get("cache", {}).pop(m.id, None)
+        del store().materials[m.id]
+    for ext in (material_ai.get("quota", {}), qa.get("quota", {}), qa.get("history", {})):
+        for key in [k for k in ext if k[0] == user.id]:
+            del ext[key]
+    remove_user_data(user.id)
+    del store().users[user.id]
+    current_app.logger.warning("account deleted uid=%s", user.id)
+    session.clear()      # 不用 end_session()：它會把使用者寫回資料庫
+    flash("你的帳號和所有資料都已刪除。")
+    return redirect(url_for("main.login"))
 
 
 # ---------------- JSON API ----------------

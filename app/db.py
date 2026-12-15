@@ -48,6 +48,8 @@ class Database:
                                 user=unquote(u.username or ""), password=unquote(u.password or ""),
                                 database=u.path.lstrip("/") or "coursebuddy", charset="utf8mb4",
                                 autocommit=False)
+            self._pool: list = []                   # 用完的連線放回來重用，不用每次都重新連線
+            self._pool_lock = threading.Lock()
         elif u.scheme == "sqlite":
             # 只給測試與沒有 MySQL 的本機用：sqlite:// 是記憶體資料庫，sqlite:///檔案路徑 是檔案
             self.kind = "sqlite"
@@ -61,16 +63,17 @@ class Database:
     @contextmanager
     def tx(self):
         if self.kind == "mysql":
-            import pymysql      # 只有用 MySQL 時才需要安裝
-            conn = pymysql.connect(**self._params)
+            conn = self._checkout()
             try:
                 yield _Cursor(conn.cursor(), "mysql")
                 conn.commit()
             except BaseException:
-                conn.rollback()
+                try:
+                    conn.rollback()
+                finally:
+                    conn.close()                    # 出過錯的連線不放回池子
                 raise
-            finally:
-                conn.close()
+            self._checkin(conn)
         else:
             with self._lock:
                 try:
@@ -79,6 +82,32 @@ class Database:
                 except BaseException:
                     self._sqlite.rollback()
                     raise
+
+    # 連線池（只有 MySQL）：最多留 POOL_SIZE 條閒置連線。借出前 ping 一下，
+    # MySQL 因為 wait_timeout 斷掉的連線會自動重連；出錯的連線直接關掉、不放回。
+    POOL_SIZE = 5
+
+    def _checkout(self):
+        import pymysql      # 只有用 MySQL 時才需要安裝
+        with self._pool_lock:
+            conn = self._pool.pop() if self._pool else None
+        if conn is not None:
+            try:
+                conn.ping(reconnect=True)
+                return conn
+            except Exception:   # noqa: BLE001 - 壞掉的連線就丟掉，改開新的
+                try:
+                    conn.close()
+                except Exception:   # noqa: BLE001
+                    pass
+        return pymysql.connect(**self._params)
+
+    def _checkin(self, conn) -> None:
+        with self._pool_lock:
+            if len(self._pool) < self.POOL_SIZE:
+                self._pool.append(conn)
+                return
+        conn.close()
 
     def run_script(self, sql: str) -> int:
         """執行整個 .sql 檔（看得懂 mysql 用戶端的 DELIMITER），回傳執行了幾個敘述。"""
@@ -110,6 +139,11 @@ class _Cursor:
 
     def insert(self, sql: str, params=()) -> int:
         return self.run(sql, params).lastrowid
+
+    def insert_ignore(self, sql: str, params=()):
+        """INSERT IGNORE（主鍵已存在就略過）。SQLite 的寫法是 INSERT OR IGNORE。"""
+        prefix = "INSERT OR IGNORE INTO " if self.kind == "sqlite" else "INSERT IGNORE INTO "
+        return self.run(prefix + sql, params)
 
 
 def split_sql(sql: str) -> list[str]:
@@ -295,6 +329,42 @@ class Repo:
             return c.run("DELETE FROM materials WHERE material_id = %s AND owner_id = %s",
                          (material_id, owner_id)).rowcount
 
+    def delete_user(self, user_id: str) -> int:
+        """刪除帳號。自己的講義、測驗、作答、錯題、提醒、回饋、問答、上傳次數由 ON DELETE CASCADE 一起刪；
+        旗標稽核、實驗事件、LLM 呼叫紀錄保留，使用者欄位由 ON DELETE SET NULL 設成空值（報告 3.2）。"""
+        with self.db.tx() as c:
+            return c.run("DELETE FROM users WHERE user_id = %s", (user_id,)).rowcount
+
+    # 每日上傳次數（多個 worker 共用資料庫裡的同一個計數）
+    def reserve_upload(self, user_id: str, day: date, limit: int) -> bool:
+        """檢查＋預扣 1 次。UPDATE … WHERE used < 上限 是一個原子動作：
+        同時送出的上傳會在這一列排隊（InnoDB 列鎖），不會一起穿過上限。"""
+        with self.db.tx() as c:
+            c.insert_ignore("upload_usage (user_id, used_on, used) VALUES (%s, %s, 0)", (user_id, day.isoformat()))
+            return c.run("UPDATE upload_usage SET used = used + 1 WHERE user_id = %s AND used_on = %s AND used < %s",
+                         (user_id, day.isoformat(), limit)).rowcount == 1
+
+    def release_upload(self, user_id: str, day: date) -> None:
+        with self.db.tx() as c:
+            c.run("UPDATE upload_usage SET used = used - 1 WHERE user_id = %s AND used_on = %s AND used > 0",
+                  (user_id, day.isoformat()))
+
+    def uploads_used(self, user_id: str, day: date) -> int:
+        with self.db.tx() as c:
+            row = c.one("SELECT used FROM upload_usage WHERE user_id = %s AND used_on = %s",
+                        (user_id, day.isoformat()))
+            return row[0] if row else 0
+
+    # 錯題本畫面讀視圖 v_next_review（報告 6.5）
+    def due_reviews(self, user_id: str, day: date) -> set[tuple[int, int]]:
+        """今天（含逾期）該複習的錯題，回傳 {(測驗編號, 第幾題 0 起算)}。"""
+        with self.db.tx() as c:
+            return {(quiz_id, qi - 1) for quiz_id, qi in c.all(
+                "SELECT q.quiz_id, q.qi FROM v_next_review v "
+                "JOIN wrong_items w ON w.wrong_item_id = v.wrong_item_id "
+                "JOIN questions q ON q.question_id = w.question_id "
+                "WHERE v.user_id = %s AND v.due_date <= %s", (user_id, day.isoformat()))}
+
     def save_feedback(self, user_id: str, quiz_id: int, qi: int, state: dict) -> None:
         with self.db.tx() as c:
             row = c.one("SELECT question_id FROM questions WHERE quiz_id = %s AND qi = %s", (quiz_id, qi + 1))
@@ -330,16 +400,28 @@ class Repo:
                 c.run("INSERT INTO qa_citations (qa_id, page_no) VALUES (%s, %s)", (qa_id, p))
 
     # 旗標（flags.json 仍是正本，這裡存副本與稽核）
+    SYNC_REASON = "[開機同步] 依 flags.json 更新"
+
     def sync_flags(self, flags: dict) -> None:
+        """開機時把 flags.json 寫進資料庫。伺服器關著時有人改了 flags.json，稽核紀錄會寫明是開機同步；
+        沒有變的旗標不會多一筆稽核（MySQL 的 trg_flag_audit 只在 enabled／rollout 改變時記錄）。"""
         with self.db.tx() as c:
             users = {r[0] for r in c.all("SELECT user_id FROM users")}
+            if c.kind == "mysql":
+                c.run("SET @change_reason = %s", (self.SYNC_REASON,))
             for name, f in flags.items():
                 by = f.extra.get("updated_by")
                 by = by if by in users else None
                 params = (_b(f.enabled), f.rollout, f.owner, f.expires.isoformat(), f.description, by)
-                if c.one("SELECT 1 FROM feature_flags WHERE flag_name = %s", (name,)):
+                old = c.one("SELECT enabled, rollout FROM feature_flags WHERE flag_name = %s", (name,))
+                if old:
                     c.run("UPDATE feature_flags SET enabled = %s, rollout = %s, owner = %s, expires_on = %s, "
                           "description = %s, updated_by = %s WHERE flag_name = %s", params + (name,))
+                    changed = (bool(old[0]), int(old[1])) != (bool(f.enabled), int(f.rollout))
+                    if changed and c.kind != "mysql":
+                        c.run("INSERT INTO flag_audit (flag_name, actor_id, reason, old_enabled, new_enabled, "
+                              "old_rollout, new_rollout, changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                              (name, by, self.SYNC_REASON, _b(old[0]), _b(f.enabled), old[1], f.rollout, _now()))
                 else:
                     c.run("INSERT INTO feature_flags (enabled, rollout, owner, expires_on, description, updated_by, "
                           "flag_name) VALUES (%s, %s, %s, %s, %s, %s, %s)", params + (name,))
@@ -347,6 +429,8 @@ class Repo:
                 for uid in f.allow:
                     if uid in users:
                         c.run("INSERT INTO flag_allowlist (flag_name, user_id) VALUES (%s, %s)", (name, uid))
+            if c.kind == "mysql":
+                c.run("SET @change_reason = NULL")    # 連線會放回連線池，不能把原因留給下一個人
 
     def record_flag_change(self, entry: dict) -> None:
         """MySQL 由觸發程序 trg_flag_audit 寫稽核；其他資料庫（測試用 SQLite）沒有觸發程序，由程式寫。"""
@@ -360,7 +444,9 @@ class Repo:
             c.run("UPDATE feature_flags SET enabled = %s, rollout = %s, updated_by = %s, updated_at = %s "
                   "WHERE flag_name = %s", (_b(entry["after"]["enabled"]), entry["after"]["rollout"], actor, _now(),
                                            entry["flag"]))
-            if c.kind != "mysql":
+            if c.kind == "mysql":
+                c.run("SET @change_reason = NULL")    # 連線會放回連線池，不能把原因留給下一個人
+            else:
                 c.run("INSERT INTO flag_audit (flag_name, actor_id, reason, old_enabled, new_enabled, "
                       "old_rollout, new_rollout, changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
                       (entry["flag"], actor, reason[:200], _b(entry["before"]["enabled"]),
@@ -496,6 +582,22 @@ class Repo:
         return counts
 
 
+class DbUploadQuota:
+    """和 app/upload.py 的 UploadQuota 一樣的介面（reserve／release／used），計數放在 upload_usage 表。"""
+
+    def __init__(self, repo: Repo) -> None:
+        self.repo = repo
+
+    def reserve(self, user_id: str, day: date, limit: int) -> bool:
+        return self.repo.reserve_upload(user_id, day, limit)
+
+    def release(self, user_id: str, day: date) -> None:
+        self.repo.release_upload(user_id, day)
+
+    def used(self, user_id: str, day: date) -> int:
+        return self.repo.uploads_used(user_id, day)
+
+
 # ---------------- 給其他模組用的入口 ----------------
 def get(app=None) -> Repo | None:
     """有接資料庫時回傳 Repo，沒有就回傳 None（呼叫端就只寫記憶體）。"""
@@ -535,6 +637,8 @@ def connect(app, url: str) -> Repo:
     store.db = repo
     if "features" in app.extensions:
         app.extensions["features"].db = repo
+    if "upload_quota" in app.extensions:
+        app.extensions["upload_quota"] = DbUploadQuota(repo)   # 上傳次數改存資料庫，重開不歸零、多個 worker 共用
     if "flags" in app.extensions:
         flags = app.extensions["flags"]
         repo.sync_flags(flags.all())

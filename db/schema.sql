@@ -283,6 +283,17 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     CONSTRAINT ck_llm_cost      CHECK (cost_usd >= 0)
 ) ENGINE = InnoDB;
 
+-- 20. 每人每天上傳次數（上傳、YouTube、網頁連結、轉逐字稿共用，每人每天上限見 UPLOAD_DAILY_LIMIT）
+--     用「UPDATE … WHERE used < 上限」一次完成檢查與加一，兩個請求同時上傳也不會超過上限（報告 6.13）
+CREATE TABLE IF NOT EXISTS upload_usage (
+    user_id  VARCHAR(32)  NOT NULL,
+    used_on  DATE         NOT NULL,
+    used     INT          NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, used_on),
+    CONSTRAINT fk_upload_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE,
+    CONSTRAINT ck_upload_used CHECK (used >= 0)
+) ENGINE = InnoDB;
+
 -- 視圖 1：每筆錯題「下一次還沒完成的複習」（提醒功能每天查這個就知道要通知誰；報告 6.5）
 CREATE OR REPLACE VIEW v_next_review AS
 SELECT w.wrong_item_id, w.user_id, m.title AS material_title, q.stem,
@@ -310,6 +321,7 @@ DROP TRIGGER IF EXISTS trg_feedback_requires_attempt_upd;
 DROP TRIGGER IF EXISTS trg_flag_audit;
 DROP TRIGGER IF EXISTS trg_one_correct_option_ins;
 DROP TRIGGER IF EXISTS trg_one_correct_option_upd;
+DROP PROCEDURE IF EXISTS sp_learning_report;
 
 DELIMITER //
 
@@ -423,5 +435,38 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '每題只能有一個正確選項';
     END IF;
 END//
+
+-- 預存程序 1：某位使用者到某一天為止的學習報告，每份講義一列（報告 6.14）
+--   用法：CALL sp_learning_report('alice', '2026-12-13');
+CREATE PROCEDURE sp_learning_report(IN p_user VARCHAR(32), IN p_today DATE)
+READS SQL DATA
+BEGIN
+    SELECT m.material_id,
+           m.title,
+           COUNT(DISTINCT z.quiz_id)                                    AS 測驗數,
+           COUNT(a.attempt_id)                                          AS 作答數,
+           ROUND(100 * AVG(o.is_correct), 1)                            AS 答對率,
+           (SELECT COUNT(*) FROM wrong_items w
+              JOIN questions q2 ON q2.question_id = w.question_id
+              JOIN quizzes z2   ON z2.quiz_id     = q2.quiz_id
+             WHERE w.user_id = p_user AND z2.material_id = m.material_id) AS 錯題數,
+           (SELECT COUNT(*) FROM v_next_review v
+              JOIN wrong_items w ON w.wrong_item_id = v.wrong_item_id
+              JOIN questions q3  ON q3.question_id  = w.question_id
+              JOIN quizzes z3    ON z3.quiz_id      = q3.quiz_id
+             WHERE v.user_id = p_user AND z3.material_id = m.material_id
+               AND v.due_date <= p_today)                               AS 今天該複習
+      FROM materials m
+      LEFT JOIN quizzes z          ON z.material_id  = m.material_id
+      LEFT JOIN questions q        ON q.quiz_id      = z.quiz_id
+      LEFT JOIN attempts a         ON a.question_id  = q.question_id
+                                  AND a.user_id      = p_user
+                                  AND a.answered_on <= p_today
+      LEFT JOIN question_options o ON o.question_id  = a.question_id
+                                  AND o.option_no    = a.option_no
+     WHERE m.owner_id = p_user
+     GROUP BY m.material_id, m.title
+     ORDER BY m.material_id;
+END //
 
 DELIMITER ;

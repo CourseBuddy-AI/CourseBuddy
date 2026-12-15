@@ -314,6 +314,19 @@ def remove_material_data(material_id: int) -> list[int]:
     return gone
 
 
+def remove_user_data(user_id: str) -> None:
+    """帳號被刪除時，清掉記憶體裡這個人的作答、錯題、回饋、提醒與出題次數
+    （他自己講義的測驗由 remove_material_data 處理；資料庫那邊由 ON DELETE CASCADE 處理）。"""
+    fs().attempts[:] = [a for a in fs().attempts if a.user_id != user_id]
+    for store_dict in (fs().wrong, fs().feedback):
+        for key in [k for k in store_dict if k[0] == user_id]:
+            del store_dict[key]
+    for key in [k for k in fs().quota if k[0] == user_id]:
+        del fs().quota[key]
+    fs().inbox.pop(user_id, None)
+    fs().reminders_off.discard(user_id)
+
+
 def record_answer(quiz: Quiz, qi: int, chosen: str) -> dict:
     """記錄對錯、更新錯題本與複習排程，回傳結果（不含解析：解析要看 ai_quiz）。"""
     q = get_question_or_abort(quiz, qi)
@@ -600,6 +613,7 @@ def wrong_book():
     - AI 解析＋頁碼：只給 ai_quiz ON 組看（和作答結果頁同一個條件），直接讀題目裡的解析，
       不呼叫 explanation_for()，所以不會多記 explanation_shown，H2 的指標只算作答結果頁。
     - 「該複習」篩選、第 1／3／7 天進度：只給 spaced_reminder ON 組看（OFF 組維持原本只有錯題清單），H1 不受影響。
+      有接資料庫時，哪些題「該複習」是查視圖 v_next_review 得到的。
     - ?hide=1 測驗模式：先遮住答案，點「看答案」才展開，適合自己先想一遍再對答案。
     """
     user, day = g.user, today()
@@ -616,18 +630,25 @@ def wrong_book():
     materials = current_app.extensions["store"].materials
     groups: dict[int, dict] = {}
     all_items = sorted(fs().wrong_of(user.id), key=lambda w: (w.wrong_on, w.quiz_id, w.qi), reverse=True)
-    due_count = sum(1 for w in all_items if w.is_due(day)) if remind_on else 0
+    # 有接資料庫時，「該複習」直接查視圖 v_next_review（和每天的提醒用同一個定義）；沒接時用記憶體算
+    due_keys = (fs().db.due_reviews(user.id, day) if fs().db else
+                {(w.quiz_id, w.qi) for w in all_items if w.is_due(day)}) if remind_on else set()
+
+    def is_due(w) -> bool:
+        return (w.quiz_id, w.qi) in due_keys
+
+    due_count = sum(1 for w in all_items if is_due(w))
     for w in all_items:
         quiz = fs().quizzes[w.quiz_id]
         m = materials.get(quiz.material_id)
         g_ = groups.setdefault(quiz.material_id, {"id": quiz.material_id, "title": m.title if m else "（講義已刪除）",
                                                    "items": [], "total": 0})
         g_["total"] += 1
-        if (only_due and not w.is_due(day)) or (only_mid is not None and only_mid != quiz.material_id):
+        if (only_due and not is_due(w)) or (only_mid is not None and only_mid != quiz.material_id):
             continue
         q = quiz.questions[w.qi]
         g_["items"].append({"w": w, "quiz": quiz, "q": q, "chosen": last_wrong.get((w.quiz_id, w.qi)),
-                            "due": remind_on and w.is_due(day)})
+                            "due": is_due(w)})
     return render_template("features/wrong.html", groups=list(groups.values()), total=len(all_items),
                            due_count=due_count, remind_on=remind_on, ai_on=ai_on, hide=hide,
                            only_due=only_due, only_mid=only_mid, card=reminder_card(), today=day)
