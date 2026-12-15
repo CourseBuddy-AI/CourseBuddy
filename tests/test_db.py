@@ -65,7 +65,30 @@ def test_split_sql_keeps_trigger_bodies_whole():
     assert len(triggers) == 6
     assert all(t.rstrip().endswith("END") for t in triggers)
     assert sum(s.startswith("CREATE TABLE") for s in stmts) == 20
+    assert sum(s.startswith("CREATE OR REPLACE VIEW") for s in stmts) == 2
     assert not any("DELIMITER" in s for s in stmts)
+
+
+def test_report_seed_loads_into_app(db_url, make_app):
+    """db/seed_report.sql（報告第六章的示範資料）要能放進現在的資料表，app 開機讀得回來。
+    SQLite 沒有 MySQL 的觸發程序，所以這裡只檢查 app 依作答紀錄重算的錯題本。"""
+    seed = (SCHEMA_FILE.parent / "seed_report.sql").read_text(encoding="utf-8")
+    database = Database(db_url)
+    with database.tx() as c:
+        for s in split_sql(seed):
+            if not s.startswith("SET "):
+                c.raw(s.replace("INSERT IGNORE", "INSERT OR IGNORE"))
+    app = make_app()
+    assert rows(app, "SELECT COUNT(*) FROM attempts") == [(20,)]
+    assert rows(app, "SELECT SUM(o.is_correct) FROM attempts a JOIN question_options o "
+                     "ON o.question_id = a.question_id AND o.option_no = a.option_no") == [(11,)]
+    fs = app.extensions["features"]
+    assert (len(fs.quizzes), len(fs.attempts)) == (5, 20)
+    alice_q2 = fs.wrong[("alice", 1, 1)]               # 12/1 錯、12/2 對、12/4 又錯
+    assert alice_q2.ease == pytest.approx(2.2)
+    assert (alice_q2.lapses, [d.isoformat() for d in alice_q2.due]) == (1, ["2026-12-05", "2026-12-07", "2026-12-11"])
+    assert app.extensions["store"].materials[5].starts == [0, 120]
+    assert len(split_sql((SCHEMA_FILE.parent / "report_queries.sql").read_text(encoding="utf-8"))) >= 12
 
 
 def test_without_database_url_nothing_changes(app):
