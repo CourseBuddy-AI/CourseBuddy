@@ -246,3 +246,97 @@ def test_sql_uses_parameters_not_string_formatting():
 def test_repo_rejects_unknown_url():
     with pytest.raises(ValueError):
         Repo(Database("postgres://x"))
+
+
+def schedule(app, user, qid, qi=0):
+    """這題在資料庫的複習排程：[(seq, 到期日, 完成日)]，日期轉成字串比較。"""
+    return [(seq, str(due)[:10], done and str(done)[:10]) for seq, due, done in rows(
+        app, "SELECT r.seq, r.due_date, r.done_on FROM review_schedule r "
+             "JOIN wrong_items w ON w.wrong_item_id = r.wrong_item_id "
+             "JOIN questions q ON q.question_id = w.question_id "
+             "WHERE w.user_id = %s AND q.quiz_id = %s AND q.qi = %s ORDER BY r.seq", (user, qid, qi + 1))]
+
+
+def iso(offset):
+    return (DAY0 + timedelta(days=offset)).isoformat()
+
+
+def test_wrong_book_tables_match_app_including_extra_review(make_app, flags_file):
+    """實驗組做完第 1、3、7 天之後的加強複習也寫進 review_schedule，和畫面上的錯題本一樣。"""
+    both_on(flags_file)
+    app = make_app()
+    betty = As(app.test_client(), "betty")
+    qid = new_quiz(betty, BETTY_MAT)["id"]
+    answer(betty, qid, 0, wrong_choice(app, qid, 0))
+    assert schedule(app, "betty", qid) == [(1, iso(1), None), (2, iso(3), None), (3, iso(7), None)]
+    for offset in (1, 3, 7):
+        go_to(app, DAY0 + timedelta(days=offset))
+        answer(betty, qid, 0, answer_of(app, qid, 0))
+    item = app.extensions["features"].wrong[("betty", qid, 0)]
+    assert item.next_due() == DAY0 + timedelta(days=17)
+    assert schedule(app, "betty", qid) == [(1, iso(1), iso(1)), (2, iso(3), iso(3)), (3, iso(7), iso(7)),
+                                           (4, iso(17), None)]
+    assert rows(app, "SELECT ease, lapses FROM wrong_items") == [(round(item.ease, 2), item.lapses)]
+
+    back = make_app()                                   # 重開後從作答紀錄重算，結果和資料表一致
+    again = back.extensions["features"].wrong[("betty", qid, 0)]
+    assert (again.due, again.stage) == (item.due, item.stage)
+    assert schedule(back, "betty", qid)[-1] == (4, iso(17), None)
+
+
+def test_wrong_again_restarts_schedule_in_db(make_app, flags_file):
+    both_on(flags_file)
+    app = make_app()
+    betty = As(app.test_client(), "betty")
+    qid = new_quiz(betty, BETTY_MAT)["id"]
+    answer(betty, qid, 0, wrong_choice(app, qid, 0))
+    go_to(app, DAY0 + timedelta(days=1))
+    answer(betty, qid, 0, wrong_choice(app, qid, 0))
+    assert schedule(app, "betty", qid) == [(1, iso(2), None), (2, iso(4), None), (3, iso(8), None)]
+    assert rows(app, "SELECT ease, lapses FROM wrong_items") == [(2.2, 1)]          # 第一次進錯題本不算 lapse
+
+
+def test_off_group_early_fix_clears_open_reviews_in_db(make_app, flags_file):
+    """對照組在錯題本提前重做答對：畫面上這題已訂正，資料庫也不能再留著沒完成的排程。"""
+    app = make_app()                                    # spaced_reminder 關閉 = 對照組
+    alice = As(app.test_client(), "alice")
+    qid = new_quiz(alice, ALICE_MAT)["id"]
+    answer(alice, qid, 0, wrong_choice(app, qid, 0))
+    assert len(schedule(app, "alice", qid)) == 3
+    answer(alice, qid, 0, answer_of(app, qid, 0))       # 同一天答對：還沒到期，算提前訂正
+    assert app.extensions["features"].wrong[("alice", qid, 0)].done
+    assert schedule(app, "alice", qid) == []
+    assert rows(app, "SELECT COUNT(*) FROM wrong_items") == [(1,)]      # 錯題紀錄本身保留
+
+
+def test_delete_material_cascades_in_db_and_memory(make_app, flags_file):
+    both_on(flags_file)
+    app = make_app()
+    betty = As(app.test_client(), "betty")
+    qid = new_quiz(betty, BETTY_MAT)["id"]
+    answer(betty, qid, 0, wrong_choice(app, qid, 0))
+    betty.post(f"/quizzes/{qid}/q/0/feedback", data={"kind": "down"})
+    r = betty.c.post(f"/api/materials/{BETTY_MAT}/ask", json={"question": "這份講義在講什麼"},
+                     headers={"X-CSRF-Token": betty.token})
+    assert r.status_code == 200
+    assert rows(app, "SELECT COUNT(*) FROM qa_logs WHERE material_id = %s", (BETTY_MAT,)) == [(1,)]
+
+    assert As(app.test_client(), "alice").post(f"/materials/{BETTY_MAT}/delete").status_code == 403
+    assert betty.post("/materials/999/delete").status_code == 404
+    assert betty.c.post(f"/materials/{BETTY_MAT}/delete").status_code in (400, 403)   # 沒有 CSRF token
+    r = betty.post(f"/materials/{BETTY_MAT}/delete")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/")
+    assert "已刪除" in betty.get("/").get_data(as_text=True)
+
+    for table in ("materials", "material_pages", "quizzes", "qa_logs"):
+        assert rows(app, f"SELECT COUNT(*) FROM {table} WHERE material_id = %s",  # noqa: S608 - 表名是固定清單
+                    (BETTY_MAT,)) == [(0,)], table
+    for table in ("questions", "question_options", "attempts", "wrong_items", "review_schedule",
+                  "explanation_feedback", "qa_citations"):
+        assert rows(app, f"SELECT COUNT(*) FROM {table}") == [(0,)], table   # noqa: S608 - 只有這份講義有這些資料
+    fs = app.extensions["features"]
+    assert qid not in fs.quizzes and not fs.attempts and not fs.wrong and not fs.feedback
+    assert BETTY_MAT not in app.extensions["store"].materials
+    assert betty.get(f"/materials/{BETTY_MAT}").status_code == 404
+    assert BETTY_MAT not in make_app().extensions["store"].materials          # 重開後也不會回來
+    assert ALICE_MAT in make_app().extensions["store"].materials              # 別人的講義不受影響

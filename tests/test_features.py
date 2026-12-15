@@ -841,3 +841,20 @@ def test_stub_keeps_english_phrases_whole():
         assert not re.search(r"[A-Za-z]\s*_____|_____\s*[A-Za-z]", q["question"]), q["question"]
         assert not {"Robin", "Round", "race", "condition", "Banker's", "algorithm"} & set(q["options"])
     assert {"Round Robin", "race condition"} <= set(extract_terms("輪流排程（Round Robin）、競爭條件（race condition）。"))
+
+
+def test_delete_material_without_database(app, flags_file, as_):
+    """沒接資料庫時，刪講義一樣會清掉記憶體裡的測驗、作答和錯題；別人的錯題不受影響。"""
+    both_on(flags_file)
+    betty, alice = as_("betty"), as_("alice")
+    gone = make_wrong(app, betty)
+    kept = make_wrong(app, alice, ALICE_MAT)
+    assert alice.post(f"/materials/{BETTY_MAT}/delete").status_code == 403
+    r = betty.post(f"/materials/{BETTY_MAT}/delete")
+    assert r.status_code == 302
+    fs = fstore(app)
+    assert gone not in fs.quizzes and kept in fs.quizzes
+    assert all(a.quiz_id != gone for a in fs.attempts) and ("alice", kept, 0) in fs.wrong
+    assert not any(k[1] == gone for k in fs.wrong)
+    assert betty.get(f"/materials/{BETTY_MAT}").status_code == 404
+    assert betty.get("/wrong").status_code == 200

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from flask import (Blueprint, abort, current_app, g, jsonify, redirect, render_template,
+from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template,
                    request, url_for)
 
 from .auth import (end_session, get_material_or_abort, login_required, role_required,
@@ -217,6 +217,24 @@ def format_pages(pages: list[str]) -> list[dict]:
 def material(mid: int):
     m = get_material_or_abort(mid)
     return render_template("material.html", m=m, pages=format_pages(m.pages))
+
+
+@bp.post("/materials/<int:mid>/delete")
+@login_required
+def delete_material(mid: int):
+    """刪除自己的講義（連同測驗、作答、錯題本、回饋、問答）。別人的講義 403、不存在 404（同講義頁）。
+    有資料庫時先刪資料庫，外鍵 ON DELETE CASCADE 會刪掉所有相關資料；成功後才清記憶體。"""
+    m = get_material_or_abort(mid)
+    if store().db:
+        store().db.delete_material(m.id, m.owner_id)
+    from .features import remove_material_data    # features 也 import 本模組的東西，放這裡避免循環 import
+    quizzes = remove_material_data(m.id)
+    current_app.extensions.get("material_ai", {}).get("cache", {}).pop(m.id, None)
+    current_app.extensions.get("qa", {}).get("history", {}).pop((m.owner_id, m.id), None)
+    del store().materials[m.id]
+    current_app.logger.warning("material deleted uid=%s material=%s quizzes=%s", g.user.id, m.id, quizzes)
+    flash(f"已刪除「{m.title}」和它的 {len(quizzes)} 份測驗、作答紀錄與錯題。")
+    return redirect(url_for("main.dashboard"))
 
 
 # ---------------- JSON API ----------------

@@ -48,10 +48,11 @@
 | 上傳 PDF／字幕、YouTube、網頁連結 | materials、material_pages |
 | AI 整理講義 | material_summaries |
 | 出題（含弱點練習的頁碼） | quizzes、quiz_focus_pages、questions、question_options |
-| 作答 | attempts（MySQL 的觸發程序同時更新 wrong_items、review_schedule） |
+| 作答 | attempts、wrong_items、review_schedule（同一個 transaction；見下面「錯題本」） |
 | 解析的讚／倒讚／回報 | explanation_feedback |
 | 複習提醒、關閉提醒 | reminders、users.reminder_enabled |
 | 問這份講義 | qa_logs、qa_citations |
+| 刪除講義（講義頁的「刪除這份講義」） | `DELETE FROM materials`，其他表由外鍵 `ON DELETE CASCADE` 一起刪掉 |
 | 功能旗標變更、kill switch | feature_flags、flag_allowlist、flag_audit（flags.json 仍是正本） |
 | LLM 呼叫、實驗事件 | llm_calls、experiment_events |
 
@@ -94,12 +95,16 @@ mysql -u coursebuddy -p --force coursebuddy < db/report_queries.sql
 
 ## 錯題本：觸發程序和程式各管什麼
 
-| | 觸發程序 `trg_attempt_update_wrong_book`（MySQL） | 程式 `features.apply_answer`（畫面用） |
+| | 觸發程序 `trg_attempt_update_wrong_book`（MySQL） | 程式 `features.apply_answer` → `Repo._sync_wrong_item` |
 |---|---|---|
-| 答錯 | 建立錯題，排第 1、3、7 天；又答錯就 ease −0.3、lapses +1、從當天重排 | 相同 |
+| 答錯 | 建立錯題，排第 1、3、7 天；又答錯就 ease −0.3、lapses +1、從當天重排 | 相同（已經一致就不再寫） |
 | 答對且有到期的複習 | 完成最早到期的一次 | 相同 |
-| 第 7 天之後 | 不處理 | 依 ease 繼續排「加強複習」，間隔夠長就算熟了、離開錯題本 |
-| 對照組（spaced_reminder 不是 on）提前重做答對 | 不處理（`done_on` 不能早於 `due_date`） | 直接算訂正完成 |
+| 第 7 天之後 | 不處理 | 依 ease 繼續排「加強複習」，寫成 review_schedule 第 4 筆以後；間隔夠長就算熟了 |
+| 對照組（spaced_reminder 不是 on）提前重做答對 | 不處理（`done_on` 不能早於 `due_date`） | 算訂正完成，刪掉這題還沒到期的排程 |
 
-所以前三次複習兩邊一致；之後的加強複習與對照組的提前訂正只在程式裡，
-資料庫的 `wrong_items`／`review_schedule` 只記到第 1、3、7 天。畫面以程式的結果為準，報表與 SQL 查詢用資料庫的表。
+作答時程式先算出這題的新狀態，和 `INSERT INTO attempts` 放在同一個 transaction：
+觸發程序處理第 1、3、7 天，程式補上加強複習和對照組的提前訂正，所以 `wrong_items`／`review_schedule`
+和畫面上的錯題本一致，報表與 SQL 查詢（例如 `v_next_review`）看到的就是使用者看到的。
+沒有觸發程序的資料庫（CI 的 SQLite）由程式寫出同樣的結果，見 `tests/test_db.py`。
+
+注意：這個同步從這版開始，之前已經寫進資料庫的錯題不會回頭補上加強複習；下一次作答那一題時就會補齊。
