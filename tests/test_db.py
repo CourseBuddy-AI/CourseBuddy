@@ -525,3 +525,72 @@ def test_mysql_connections_are_reused_from_pool(monkeypatch):
     with database.tx() as c:
         c.run("SELECT 1")
     assert len(made) == 2 and not made[1].closed
+
+
+# ---------------- init-db：沒建成功要講清楚 ----------------
+class _FakeCursor:
+    def __init__(self, triggers, procs):
+        self.triggers, self.procs = triggers, procs
+
+    def all(self, sql, params=()):
+        return [(n,) for n in (self.triggers if "TRIGGERS" in sql else self.procs)]
+
+
+class _FakeMySQL:
+    """假的 MySQL：run_script 可以設定成成功或丟錯，information_schema 回傳指定的名稱。"""
+    triggers: list[str] = []
+    procs: list[str] = []
+    error: Exception | None = None
+
+    def __init__(self, url):
+        self.kind = "mysql"
+
+    def run_script(self, sql):
+        if self.error:
+            raise self.error
+        return 99
+
+    def tx(self):
+        from contextlib import nullcontext
+        return nullcontext(_FakeCursor(self.triggers, self.procs))
+
+
+def _init_db(monkeypatch, flags_file, **fake):
+    import app.db as dbmod
+    monkeypatch.setattr(dbmod, "Database", type("Fake", (_FakeMySQL,), fake))
+    app = create_app({"TESTING": True, "SECRET_KEY": "x", "APP_ENV": "development", "FLAGS_FILE": str(flags_file),
+                      "DATABASE_URL": "mysql://u:p@127.0.0.1/coursebuddy", "DB_SKIP_CONNECT": True})
+    return app.test_cli_runner().invoke(args=["init-db"])
+
+
+def test_expected_programs_lists_six_triggers_and_the_procedure():
+    from app.db import expected_programs
+    triggers, procs = expected_programs(SCHEMA_FILE.read_text(encoding="utf-8"))
+    assert len(triggers) == 6 and "trg_attempt_update_wrong_book" in triggers
+    assert procs == ["sp_learning_report"]
+
+
+def test_init_db_ok_when_everything_exists(monkeypatch, flags_file):
+    from app.db import expected_programs
+    triggers, procs = expected_programs(SCHEMA_FILE.read_text(encoding="utf-8"))
+    r = _init_db(monkeypatch, flags_file, triggers=triggers, procs=procs)
+    assert r.exit_code == 0 and "OK：執行了 99 個 SQL 敘述" in r.output
+
+
+def test_init_db_fails_loudly_when_programs_are_missing(monkeypatch, flags_file):
+    r = _init_db(monkeypatch, flags_file, triggers=[], procs=[])
+    assert r.exit_code != 0
+    assert "sp_learning_report" in r.output and "trg_flag_audit" in r.output
+    assert "mysql -u root -p coursebuddy < db/schema.sql" in r.output
+
+
+def test_init_db_explains_binlog_error(monkeypatch, flags_file):
+    err = Exception(1419, "You do not have the SUPER privilege and binary logging is enabled")
+    r = _init_db(monkeypatch, flags_file, error=err)
+    assert r.exit_code != 0
+    assert "二進位日誌" in r.output and "log_bin_trust_function_creators" in r.output
+
+
+def test_init_db_explains_missing_grant(monkeypatch, flags_file):
+    r = _init_db(monkeypatch, flags_file, error=Exception(1044, "Access denied"))
+    assert r.exit_code != 0 and "GRANT" in r.output

@@ -39,10 +39,33 @@
    flask --app run init-db
    ```
 
+   跑完會檢查 6 個觸發程序和預存程序是不是真的建好了；沒建好會直接報錯，並說明原因與解法。
+
    也可以在 MySQL Workbench 開 `db/schema.sql` 直接執行（檔案裡有 `DELIMITER`，用戶端看得懂）。
 
 4. 照平常啟動：`python run.py`。log 會出現 `database connected kind=mysql {...}`，列出讀回幾筆資料。
    資料庫是空的時候，會先寫入內建的示範帳號（alice、bob、betty、ben、admin）和 3 份示範講義。
+
+## init-db 失敗時
+
+MySQL 8 預設開著二進位日誌（binary log），這時沒有 SUPER 權限的帳號（例如 `coursebuddy`）建觸發程序會被擋下：
+`ERROR 1419: You do not have the SUPER privilege and binary logging is enabled`。
+資料表會先建好，但觸發程序和預存程序都沒建，之後 `CALL sp_learning_report` 會說不存在、錯題本也不會自動產生。解法擇一：
+
+- 用 root 建一次（觸發程序與預存程序的擁有者會是 root，程式照常可以用）：
+
+  ```
+  mysql -u root -p coursebuddy < db/schema.sql
+  ```
+
+- 或用 root 允許一般帳號建，再跑一次 `flask --app run init-db`（只建議本機開發用）：
+
+  ```sql
+  SET GLOBAL log_bin_trust_function_creators = 1;
+  ```
+
+確認有建好：`SHOW TRIGGERS FROM coursebuddy;` 應該有 6 個，`SHOW PROCEDURE STATUS WHERE Db = 'coursebuddy';` 應該有 `sp_learning_report`。
+如果示範資料（`seed_report.sql`）是在觸發程序建好之前灌的，錯題本與複習排程會是空的：刪掉資料庫重建、重新灌一次。
 
 ## 寫進哪些表
 
