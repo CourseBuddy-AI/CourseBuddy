@@ -63,7 +63,7 @@ LLM_CHECK_PAGES = [
 ]
 
 
-# ---------------- 資料（先放記憶體，和 store.py 一樣） ----------------
+# ---------------- 資料（放記憶體；有 DATABASE_URL 時同步寫進 MySQL，見 app/db.py） ----------------
 @dataclass
 class Quiz:
     id: int
@@ -154,9 +154,12 @@ class FeatureStore:
         self.inbox: dict[str, list[dict]] = {}     # 已送出的站內提醒（之後可以改成 Email）
         self.quota: Counter = Counter()            # (user_id, date) -> 今天出題次數
         self.feedback: dict[tuple[str, int, int], dict] = {}   # (user_id, quiz_id, qi) -> {"vote": up/down, "reported": bool}（#34）
+        self.db = None                             # app/db.py 接上 MySQL 後會設定
 
     def add_quiz(self, material_id, owner_id, questions, source, on, focus_pages=None) -> Quiz:
-        q = Quiz(next(self._ids), material_id, owner_id, questions, source, on, list(focus_pages or []))
+        focus = list(focus_pages or [])
+        qid = self.db.insert_quiz(material_id, source, on, questions, focus) if self.db else next(self._ids)
+        q = Quiz(qid, material_id, owner_id, questions, source, on, focus)
         self.quizzes[q.id] = q
         return q
 
@@ -259,6 +262,33 @@ def create_quiz(material, n: int | None = None, focus_pages: list[int] | None = 
 
 
 # ---------------- 作答 ----------------
+def apply_answer(store: FeatureStore, a: Attempt, spaced_on: bool) -> tuple[WrongItem | None, bool, bool, bool]:
+    """依一筆作答更新錯題本與複習排程。record_answer 和 app/db.py（開機時用作答紀錄重算錯題本）共用。
+
+    回傳 (這題的錯題, 這次是否完成一次複習, 完成的是不是第 1/3/7 天的固定複習, 是否已經熟了)。
+    """
+    key = (a.user_id, a.quiz_id, a.qi)
+    item = store.wrong.get(key)
+    review_completed = fixed = mastered = False
+    if not a.correct:
+        # 新的錯題，或複習時又答錯：從今天重新排第 1、3、7 天；答錯過的題 ease 降低，之後的間隔拉長得比較慢
+        new = WrongItem(a.user_id, a.quiz_id, a.qi, a.on, review_schedule(a.on))
+        if item is not None:
+            new.ease, new.lapses = max(EASE_MIN, item.ease - EASE_LAPSE), item.lapses + 1
+        store.wrong[key] = new
+        item = new
+    elif item is not None and item.is_due(a.on):
+        fixed = not item.extra
+        item.stage += 1
+        review_completed = True
+        if item.done and spaced_on:
+            mastered = not schedule_extra(item, a.on)
+    elif item is not None and not item.done and not spaced_on:
+        # OFF 組沒有排程，在錯題本自己重做答對就算訂正完成
+        item.stage = len(item.due)
+    return item, review_completed, fixed, mastered
+
+
 def record_answer(quiz: Quiz, qi: int, chosen: str) -> dict:
     """記錄對錯、更新錯題本與複習排程，回傳結果（不含解析：解析要看 ai_quiz）。"""
     q = get_question_or_abort(quiz, qi)
@@ -267,34 +297,19 @@ def record_answer(quiz: Quiz, qi: int, chosen: str) -> dict:
     user, day = g.user, today()
     correct = chosen == q["answer"]
     retry = has_answered(user.id, quiz.id, qi)
-    fs().attempts.append(Attempt(user.id, quiz.id, qi, chosen, correct, day,
-                                 variant_of("ai_quiz", user), variant_of("spaced_reminder", user)))
+    attempt = Attempt(user.id, quiz.id, qi, chosen, correct, day,
+                      variant_of("ai_quiz", user), variant_of("spaced_reminder", user))
+    if fs().db:
+        fs().db.insert_attempt(attempt, q["options"].index(chosen) + 1)
+    fs().attempts.append(attempt)
     if retry:
         # H2：同一題第二次作答的正確率（value 1 = 答對、0 = 答錯）
         metrics.record("question_retry", "ai_quiz", user=user, value=1 if correct else 0)
 
-    key = (user.id, quiz.id, qi)
-    item = fs().wrong.get(key)
-    review_completed = mastered = False
-    if not correct:
-        # 新的錯題，或複習時又答錯：從今天重新排第 1、3、7 天；答錯過的題 ease 降低，之後的間隔拉長得比較慢
-        new = WrongItem(user.id, quiz.id, qi, day, review_schedule(day))
-        if item is not None:
-            new.ease, new.lapses = max(EASE_MIN, item.ease - EASE_LAPSE), item.lapses + 1
-        fs().wrong[key] = new
-        item = new
-    elif item is not None and item.is_due(day):
-        fixed = not item.extra
-        item.stage += 1
-        review_completed = True
-        if fixed:
-            # H1 只算第 1、3、7 天的複習；加強複習不記，實驗數字不變
-            metrics.record("review_completed", "spaced_reminder", user=user)
-        if item.done and enabled_for("spaced_reminder", user):
-            mastered = not schedule_extra(item, day)
-    elif item is not None and not item.done and not enabled_for("spaced_reminder", user):
-        # OFF 組沒有排程，在錯題本自己重做答對就算訂正完成
-        item.stage = len(item.due)
+    item, review_completed, fixed, mastered = apply_answer(fs(), attempt, enabled_for("spaced_reminder", user))
+    if review_completed and fixed:
+        # H1 只算第 1、3、7 天的複習；加強複習不記，實驗數字不變
+        metrics.record("review_completed", "spaced_reminder", user=user)
     out = {"correct": correct, "answer": q["answer"], "chosen": chosen,
            "retry": retry, "review_completed": review_completed}
     if enabled_for("spaced_reminder", user) and item is not None:
@@ -342,6 +357,8 @@ def send_due_reminders(day: date | None = None) -> dict:
         for w in items:
             w.reminded_on.add(day)
         fs().inbox.setdefault(uid, []).append({"on": day.isoformat(), "count": len(items)})
+        if fs().db:
+            fs().db.insert_reminder(uid, day, len(items))
         metrics.record("reminder_sent", "spaced_reminder", user=user)
         result["sent"] += 1
     current_app.logger.info("reminders day=%s %s", day, result)
@@ -529,6 +546,8 @@ def give_feedback(quiz: Quiz, qi: int, kind: str) -> tuple[bool, dict]:
         state["reported"] = True
     else:
         state["vote"] = kind
+    if fs().db:
+        fs().db.save_feedback(g.user.id, quiz.id, qi, state)
     for event in FEEDBACK_EVENTS[kind]:
         metrics.record(event, "ai_quiz", user=g.user)
     return True, state
@@ -598,6 +617,8 @@ def review_click(qid: int, qi: int):
 @feature_required("spaced_reminder")
 def reminders_off():
     fs().reminders_off.add(g.user.id)
+    if fs().db:
+        fs().db.set_reminders(g.user.id, False)
     metrics.record("reminder_disabled", "spaced_reminder", user=g.user)
     flash("已關閉複習提醒；錯題仍會留在錯題本")
     return redirect(request.referrer if _same_site(request.referrer) else url_for("features.wrong_book"))
@@ -607,6 +628,8 @@ def reminders_off():
 @feature_required("spaced_reminder")
 def reminders_on():
     fs().reminders_off.discard(g.user.id)
+    if fs().db:
+        fs().db.set_reminders(g.user.id, True)
     flash("已重新開啟複習提醒")
     return redirect(url_for("features.wrong_book"))
 

@@ -47,6 +47,8 @@ from datetime import date, datetime, timezone
 
 from flask import current_app, g, request
 
+from . import db
+
 DESIGNER_EVENTS = {
     "spaced_reminder": ("reminder_sent", "reminder_clicked", "review_completed", "reminder_disabled"),
     "ai_quiz": ("explanation_shown", "question_retry", "explanation_reported", "explanation_latency_ms",
@@ -273,6 +275,9 @@ def record(event: str, flag: str, user=None, variant: str | None = None, value: 
     v = variant or variant_of(flag, user)
     uid = getattr(user, "id", None)
     get().add(event, flag, v, uid, value, cost_usd, latency_ms)
+    repo = db.get()
+    if repo:
+        db.best_effort(repo.insert_event, flag, v, event, uid, value)
     log_json("event", event=event, flag=flag, variant=v, user_hash=hash_user(uid),
              value=value, cost_usd=cost_usd, latency_ms=latency_ms)
     if event == "llm_call":
@@ -287,12 +292,16 @@ def record(event: str, flag: str, user=None, variant: str | None = None, value: 
 
 def record_llm_call(user=None, *, success: bool = True, model: str | None = None,
                     input_tokens: int = 0, output_tokens: int = 0,
-                    latency_ms: float | None = None, cost_usd: float = 0.0) -> str:
+                    latency_ms: float | None = None, cost_usd: float = 0.0, feature: str = "quiz") -> str:
     """features.py 每次呼叫 LLM 後執行一次（成功或失敗都要）。沒有放 prompt / 回答的參數，所以不會被記到。
 
     和 record("llm_call", ...) 二選一，不要兩個都呼叫。
     """
     get().add_llm(success, model, input_tokens, output_tokens)
+    repo = db.get()
+    if repo:     # feature：quiz 出題／qa 問答／summary 講義整理（llm_calls 表）
+        db.best_effort(repo.insert_llm_call, getattr(user, "id", None), feature, model, input_tokens,
+                       output_tokens, latency_ms, cost_usd, success)
     log_json("llm_call", success=success, user_hash=hash_user(getattr(user, "id", None)),
              **{"gen_ai.request.model": model, "gen_ai.usage.input_tokens": input_tokens,
                 "gen_ai.usage.output_tokens": output_tokens},

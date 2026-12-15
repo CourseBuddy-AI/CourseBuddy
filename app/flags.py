@@ -133,6 +133,7 @@ class FlagStore:
         self.reload_errors = 0
         self.last_error: str | None = None
         self.audit: list[dict] = []           # 誰、什麼時候、改了什麼（最新的在前面）
+        self.listeners: list = []             # 每次變更後呼叫 listener(entry)；app/db.py 用來寫 MySQL 稽核紀錄
         self._maybe_reload()
 
     def _stat(self):
@@ -214,6 +215,11 @@ class FlagStore:
                      "after": {"enabled": new.enabled, "rollout": new.rollout}}
             self.audit.insert(0, entry)
             del self.audit[200:]
+            for listener in self.listeners:
+                try:
+                    listener(entry)
+                except Exception as e:  # noqa: BLE001 - flags.json 已經寫好，副本寫失敗不能讓 kill switch 失敗
+                    self.log.error("flag change listener failed: %s: %s", type(e).__name__, e)
             self.log.warning("flag change %s by %s: enabled %s->%s rollout %s->%s reason=%r",
                              name, actor, old.enabled, new.enabled, old.rollout, new.rollout, reason)
             return new

@@ -64,6 +64,7 @@ CourseBuddy 讓修 AI 課的學生上傳講義 PDF，自動產生練習題，並
 | 檔案 | 內容 | 負責 |
 | --- | --- | --- |
 | `app/__init__.py`、`run.py`、`store.py` | App 骨架、示範帳號與講義 | 陳儀珊 |
+| `db.py`、`db/schema.sql` | MySQL：開機讀回資料、新增修改同步寫入、`init-db` 指令（見 [db/README.md](db/README.md)） | 陳儀珊 |
 | `auth.py`、`google_auth.py` | 登入、session、`g.user`、`login_required`、`role_required`、`can_view_material`、CSRF | 陳儀珊 |
 | `flags.json`、`flags.py` | `is_on`、`feature_required`、Admin flag 控制台 | 賴 |
 | `metrics.py` | 事件紀錄、structured log、黃金指標與 SLO burn rate 告警、LLM 用量與成本（`record_llm_call`） | 賴 |

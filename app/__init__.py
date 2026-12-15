@@ -24,7 +24,7 @@ from .auth import csrf_protect, csrf_token, load_user
 from .store import Store
 
 OPTIONAL_MODULES = ("app.flags", "app.features", "app.upload", "app.subtitles", "app.youtube", "app.links", "app.transcribe", "app.material_ai",
-                    "app.experiment_sim")
+                    "app.experiment_sim", "app.db")   # app.db 要放最後：其他模組的資料結構建好之後才讀回資料庫的內容
 
 
 def _env_config() -> dict:
@@ -37,6 +37,8 @@ def _env_config() -> dict:
         ALLOWED_EMAIL_DOMAIN=os.environ.get("ALLOWED_EMAIL_DOMAIN", ""),
         ADMIN_EMAILS=os.environ.get("ADMIN_EMAILS", ""),
         BETA_TESTER_EMAILS=os.environ.get("BETA_TESTER_EMAILS", ""),
+        # MySQL：mysql://帳號:密碼@主機:3306/coursebuddy；沒設定就只放記憶體（見 app/db.py）
+        DATABASE_URL=os.environ.get("DATABASE_URL") or None,
         # Session：Flask 預設的簽章 cookie
         SESSION_COOKIE_NAME="cb_session",
         SESSION_COOKIE_HTTPONLY=True,          # JavaScript 讀不到，XSS 偷不走

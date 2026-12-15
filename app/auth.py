@@ -51,6 +51,8 @@ def start_session(user: User) -> None:
 def end_session() -> None:
     if g.get("user") is not None:
         g.user.session_epoch += 1   # 讓這個使用者所有已發出的 cookie 失效
+        # 寫進資料庫：不然重開伺服器後 epoch 回到舊值，登出前被複製走的 cookie 又能用
+        current_app.extensions["store"].save_user(g.user)
         current_app.logger.info("logout uid=%s", g.user.id)
     session.clear()
 
