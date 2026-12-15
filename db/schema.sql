@@ -283,6 +283,27 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     CONSTRAINT ck_llm_cost      CHECK (cost_usd >= 0)
 ) ENGINE = InnoDB;
 
+-- 視圖 1：每筆錯題「下一次還沒完成的複習」（提醒功能每天查這個就知道要通知誰；報告 6.5）
+CREATE OR REPLACE VIEW v_next_review AS
+SELECT w.wrong_item_id, w.user_id, m.title AS material_title, q.stem,
+       r.seq, r.due_date, r.reminded_on
+  FROM wrong_items w
+  JOIN review_schedule r ON r.wrong_item_id = w.wrong_item_id
+  JOIN questions q       ON q.question_id   = w.question_id
+  JOIN quizzes z         ON z.quiz_id       = q.quiz_id
+  JOIN materials m       ON m.material_id   = z.material_id
+ WHERE r.done_on IS NULL
+   AND r.seq = (SELECT MIN(r2.seq) FROM review_schedule r2
+                 WHERE r2.wrong_item_id = w.wrong_item_id AND r2.done_on IS NULL);
+
+-- 視圖 2：每人每天已經出了幾份測驗、還能出幾份（每人每天上限 20 份；不另存計數器，報告 6.6）
+CREATE OR REPLACE VIEW v_quiz_quota AS
+SELECT m.owner_id AS user_id, z.created_on AS day,
+       COUNT(*) AS quizzes_made, 20 - COUNT(*) AS quizzes_left
+  FROM quizzes z
+  JOIN materials m ON m.material_id = z.material_id
+ GROUP BY m.owner_id, z.created_on;
+
 DROP TRIGGER IF EXISTS trg_attempt_update_wrong_book;
 DROP TRIGGER IF EXISTS trg_feedback_requires_attempt_ins;
 DROP TRIGGER IF EXISTS trg_feedback_requires_attempt_upd;
