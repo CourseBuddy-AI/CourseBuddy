@@ -136,3 +136,31 @@ EXPLAIN
 SELECT wrong_item_id, seq
   FROM review_schedule
  WHERE done_on IS NULL AND due_date <= '2026-12-13';
+
+-- 6.13 並行控制：每日上傳次數（上限設 2 做示範）。檢查與加一在同一句 UPDATE，
+--      影響 1 列 = 可以上傳，0 列 = 已達上限；兩個請求同時進來時第二個會等這一列的鎖
+START TRANSACTION;
+INSERT IGNORE INTO upload_usage (user_id, used_on, used) VALUES ('alice', '2026-12-13', 0);
+UPDATE upload_usage SET used = used + 1 WHERE user_id = 'alice' AND used_on = '2026-12-13' AND used < 2;
+SELECT ROW_COUNT() AS 第1次可以上傳;
+UPDATE upload_usage SET used = used + 1 WHERE user_id = 'alice' AND used_on = '2026-12-13' AND used < 2;
+SELECT ROW_COUNT() AS 第2次可以上傳;
+UPDATE upload_usage SET used = used + 1 WHERE user_id = 'alice' AND used_on = '2026-12-13' AND used < 2;
+SELECT ROW_COUNT() AS 第3次可以上傳;
+SELECT user_id, used_on, used FROM upload_usage WHERE user_id = 'alice';
+ROLLBACK;
+
+-- 6.14 預存程序：Alice 到 12/13 為止每份講義的學習報告
+CALL sp_learning_report('alice', '2026-12-13');
+
+-- 6.15 刪除帳號：在交易裡刪除 Ben 再 ROLLBACK。自己的資料 CASCADE 一起刪，
+--      實驗事件與 AI 呼叫紀錄 SET NULL 留下（實驗統計不會因為有人刪帳號就變少）
+SELECT (SELECT COUNT(*) FROM materials WHERE owner_id = 'ben') AS 刪除前ben的教材,
+       (SELECT COUNT(*) FROM experiment_events WHERE user_id = 'ben') AS 刪除前ben的實驗事件,
+       (SELECT COUNT(*) FROM experiment_events)                  AS 刪除前實驗事件總數;
+START TRANSACTION;
+DELETE FROM users WHERE user_id = 'ben';
+SELECT (SELECT COUNT(*) FROM materials WHERE owner_id = 'ben') AS 刪除後ben的教材,
+       (SELECT COUNT(*) FROM experiment_events WHERE user_id IS NULL) AS 刪除後匿名實驗事件,
+       (SELECT COUNT(*) FROM experiment_events)                  AS 刪除後實驗事件總數;
+ROLLBACK;

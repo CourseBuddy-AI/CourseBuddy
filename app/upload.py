@@ -15,10 +15,10 @@
   - 上傳失敗（太大、不是 PDF…）會把預扣的次數退回，所以只有成功存進 store 的才算
   - 「一天」以台灣時間（Asia/Taipei）換日；測試可用 FEATURES_TODAY 模擬換日（與出題上限共用）
   - 換日後第一次預扣時，會把前幾天的紀錄清掉
-限制：計數和 store 一樣放在記憶體，只在單一 process 內有效。
-  - 重啟後次數歸零（講義本身也會一起消失，所以不會變成「可以多傳」以外的問題）
-  - 開多個 worker（gunicorn -w N）時每個 worker 各算各的，上限會變成 N 倍；
-    不過 store 也是每個 worker 各一份，多 worker 本來就不能用。之後 store 換成資料庫時，計數一起搬過去
+計數放在哪裡：
+  - 沒接資料庫：放在記憶體（UploadQuota），重啟後歸零，只在單一 process 內有效。
+  - 有接資料庫（DATABASE_URL）：app/db.py 開機時換成 DbUploadQuota，計數存在 upload_usage 表，
+    重啟不歸零，多個 worker 共用；檢查＋加一是同一句 UPDATE，見 db/README.md。
 
 PDF 檔和字幕檔本身都不落地，只把每頁（每段）文字存進 store；所以沒有存檔路徑可以被 path traversal。
 擷取出來的文字之後會交給 LLM，一樣是不可信的資料，Prompt 要把它當資料、不是指令。

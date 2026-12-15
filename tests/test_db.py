@@ -22,8 +22,12 @@ def sqlite_schema() -> list[str]:
     """db/schema.sql 的建表敘述換成 SQLite 看得懂的樣子（只給測試用）。"""
     out = []
     for stmt in split_sql(SCHEMA_FILE.read_text(encoding="utf-8")):
-        if not stmt.lstrip().upper().startswith("CREATE TABLE"):
-            continue                                   # 觸發程序、DROP TRIGGER 是 MySQL 專用
+        head = stmt.lstrip().upper()
+        if head.startswith("CREATE OR REPLACE VIEW"):
+            out.append("CREATE VIEW" + stmt.lstrip()[len("CREATE OR REPLACE VIEW"):])   # 視圖語法兩邊一樣
+            continue
+        if not head.startswith("CREATE TABLE"):
+            continue                                   # 觸發程序、預存程序、DROP 敘述是 MySQL 專用
         s = stmt.replace("ENGINE = InnoDB", "")
         s = re.sub(r"\b(BIG)?INT\s+NOT NULL AUTO_INCREMENT", "INTEGER NOT NULL", s)   # 單欄主鍵 INTEGER = 自動編號
         s = s.replace("DEFAULT (CURRENT_DATE)", "DEFAULT CURRENT_DATE")
@@ -64,8 +68,11 @@ def test_split_sql_keeps_trigger_bodies_whole():
     triggers = [s for s in stmts if s.startswith("CREATE TRIGGER")]
     assert len(triggers) == 6
     assert all(t.rstrip().endswith("END") for t in triggers)
-    assert sum(s.startswith("CREATE TABLE") for s in stmts) == 20
+    assert sum(s.startswith("CREATE TABLE") for s in stmts) == 21
     assert sum(s.startswith("CREATE OR REPLACE VIEW") for s in stmts) == 2
+    procs = [s for s in stmts if s.startswith("CREATE PROCEDURE")]
+    assert len(procs) == 1 and procs[0].rstrip().endswith("END")
+    assert "DROP PROCEDURE IF EXISTS sp_learning_report" in stmts
     assert not any("DELIMITER" in s for s in stmts)
 
 
@@ -340,3 +347,181 @@ def test_delete_material_cascades_in_db_and_memory(make_app, flags_file):
     assert betty.get(f"/materials/{BETTY_MAT}").status_code == 404
     assert BETTY_MAT not in make_app().extensions["store"].materials          # 重開後也不會回來
     assert ALICE_MAT in make_app().extensions["store"].materials              # 別人的講義不受影響
+
+
+# ---------------- 錯題本讀視圖、上傳次數、刪除帳號、開機同步、連線池 ----------------
+def test_wrong_page_due_list_comes_from_view(make_app, flags_file, monkeypatch):
+    """錯題本的「該複習」是查視圖 v_next_review，結果要和記憶體算的一樣。"""
+    both_on(flags_file)
+    app = make_app()
+    betty = As(app.test_client(), "betty")
+    qid = new_quiz(betty, BETTY_MAT)["id"]
+    answer(betty, qid, 0, wrong_choice(app, qid, 0))
+    answer(betty, qid, 1, wrong_choice(app, qid, 1))
+    day1 = DAY0 + timedelta(days=1)
+    go_to(app, day1)
+    answer(betty, qid, 0, answer_of(app, qid, 0))        # 第 1 題做完第 1 天的複習，第 2 題還沒
+    repo, fs = app.extensions["db"], app.extensions["features"]
+    assert repo.due_reviews("betty", DAY0) == set()
+    assert repo.due_reviews("betty", day1) == {(qid, 1)} == {
+        (w.quiz_id, w.qi) for w in fs.wrong_of("betty") if w.is_due(day1)}
+    html = betty.get("/wrong?f=due").get_data(as_text=True)
+    assert 'id="w-%d-1"' % qid in html and 'id="w-%d-0"' % qid not in html
+    assert "今天有 <strong class=\"wb-due-n\">1</strong> 題該複習" in html
+    assert "wb-badge due" in html
+
+    seen = []
+    monkeypatch.setattr(repo, "due_reviews", lambda uid, day: seen.append((uid, day)) or set())
+    assert "wb-badge due" not in betty.get("/wrong").get_data(as_text=True)   # 畫面只看視圖的結果
+    assert seen == [("betty", day1)]
+
+
+def test_upload_quota_is_kept_in_db(make_app):
+    """上傳次數存在 upload_usage：失敗會退回、達上限擋下、重開伺服器不歸零、每人分開算。"""
+    from app.db import DbUploadQuota
+    from tests.test_upload import GOOD, upload
+    app = make_app()
+    app.config["UPLOAD_DAILY_LIMIT"] = 2
+    assert isinstance(app.extensions["upload_quota"], DbUploadQuota)
+    alice = As(app.test_client(), "alice")
+    assert upload(alice, b"not a pdf").status_code == 415
+    assert rows(app, "SELECT used FROM upload_usage WHERE user_id = 'alice'") == [(0,)]   # 失敗退回
+    assert upload(alice, GOOD).status_code == 201
+    assert upload(alice, GOOD).status_code == 201
+    assert upload(alice, GOOD).status_code == 429
+    assert rows(app, "SELECT used_on, used FROM upload_usage WHERE user_id = 'alice'") == [(DAY0.isoformat(), 2)]
+
+    back = make_app()                                  # 重開：還是 2 次，不會歸零
+    back.config["UPLOAD_DAILY_LIMIT"] = 2
+    assert upload(As(back.test_client(), "alice"), GOOD).status_code == 429
+    assert upload(As(back.test_client(), "bob"), GOOD).status_code == 201
+    go_to(back, DAY0 + timedelta(days=1))              # 換日就是新的一列
+    assert upload(As(back.test_client(), "alice"), GOOD).status_code == 201
+
+
+def test_upload_quota_never_goes_past_limit():
+    """直接測資料庫那一句 UPDATE：上限 3，連續搶 5 次只有 3 次成功，退回不會變負數。"""
+    from app.db import Repo as R
+    database = Database("sqlite://")
+    with database.tx() as c:
+        for s in sqlite_schema():
+            c.raw(s)
+        c.run("INSERT INTO users (user_id, name, email, role) VALUES (%s, %s, %s, %s)",
+              ("u1", "U", "u1@example.edu", "student"))
+    repo = R(database)
+    assert [repo.reserve_upload("u1", DAY0, 3) for _ in range(5)] == [True, True, True, False, False]
+    for _ in range(5):
+        repo.release_upload("u1", DAY0)
+    assert repo.uploads_used("u1", DAY0) == 0
+
+
+def test_delete_account_cascades_and_keeps_anonymous_logs(make_app, flags_file):
+    both_on(flags_file)
+    app = make_app()
+    betty = As(app.test_client(), "betty")
+    qid = new_quiz(betty, BETTY_MAT)["id"]
+    answer(betty, qid, 0, wrong_choice(app, qid, 0))
+    betty.post(f"/quizzes/{qid}/q/0/feedback", data={"kind": "down"})
+    betty.c.post(f"/api/materials/{BETTY_MAT}/ask", json={"question": "這份講義在講什麼"},
+                 headers={"X-CSRF-Token": betty.token})
+    app.extensions["flags"].update("ai_quiz", "betty", "測試", enabled=True, rollout=60)
+    with app.test_request_context():
+        from flask import g
+
+        from app import metrics
+        g.user = app.extensions["store"].users["betty"]
+        metrics.record_llm_call(user=g.user, model="m", input_tokens=1, output_tokens=1, latency_ms=1,
+                                cost_usd=0.0, feature="qa")
+
+    admin = As(app.test_client(), "admin")
+    assert admin.post("/account/delete").status_code == 302
+    assert "admin" in app.extensions["store"].users                  # 管理者不能刪
+    assert betty.c.post("/account/delete").status_code in (400, 403)  # 沒有 CSRF token
+    r = betty.post("/account/delete")
+    assert r.status_code == 302 and "/login" in r.headers["Location"]
+
+    for table in ("users", "materials", "attempts", "wrong_items", "explanation_feedback", "qa_logs",
+                  "reminders", "upload_usage"):
+        col = "owner_id" if table == "materials" else "user_id"
+        assert rows(app, f"SELECT COUNT(*) FROM {table} WHERE {col} = 'betty'") == [(0,)], table  # noqa: S608
+    for table in ("quizzes", "questions", "review_schedule", "qa_citations"):
+        assert rows(app, f"SELECT COUNT(*) FROM {table}") == [(0,)], table   # noqa: S608 - 只有 betty 有測驗
+    # 稽核與統計紀錄留下來，但不再對應到 betty（ON DELETE SET NULL）
+    assert rows(app, "SELECT actor_id, reason FROM flag_audit") == [(None, "測試")]
+    assert rows(app, "SELECT user_id, feature FROM llm_calls") == [(None, "qa")]
+    assert rows(app, "SELECT COUNT(*) FROM experiment_events WHERE user_id IS NULL")[0][0] >= 1
+
+    fs, st = app.extensions["features"], app.extensions["store"]
+    assert "betty" not in st.users and BETTY_MAT not in st.materials
+    assert not fs.attempts and not fs.wrong and not fs.feedback and qid not in fs.quizzes
+    assert betty.get("/").status_code == 302                          # 舊的登入已失效
+    back = make_app()
+    assert "betty" not in back.extensions["store"].users and ALICE_MAT in back.extensions["store"].materials
+
+
+def test_startup_flag_sync_writes_audit_with_reason(make_app, flags_file):
+    """flags.json 在兩次開機之間被改：開機同步時寫一筆稽核，原因標明是開機同步；沒改就不寫。"""
+    from app.db import Repo as R
+    make_app()
+    app = make_app()                                   # 沒改：不寫
+    assert rows(app, "SELECT COUNT(*) FROM flag_audit") == [(0,)]
+    both_on(flags_file)
+    app = make_app()
+    assert rows(app, "SELECT flag_name, reason, old_enabled, new_enabled, new_rollout FROM flag_audit "
+                     "ORDER BY flag_name") == [("ai_quiz", R.SYNC_REASON, 0, 1, 100),
+                                               ("spaced_reminder", R.SYNC_REASON, 0, 1, 100)]
+
+
+def test_mysql_connections_are_reused_from_pool(monkeypatch):
+    """MySQL 連線用完放回連線池，下一次先 ping 再拿來用；出錯的連線關掉不放回去。用假的 pymysql 測。"""
+    import sys
+    import types
+
+    made = []
+
+    class FakeCursor:
+        rowcount, lastrowid = 0, None
+
+        def execute(self, sql, params=()):
+            if "boom" in sql:
+                raise RuntimeError("boom")
+
+        def fetchone(self):
+            return None
+
+        def fetchall(self):
+            return []
+
+    class FakeConn:
+        def __init__(self, **kw):
+            self.pings, self.closed, self.commits = 0, False, 0
+            made.append(self)
+
+        def cursor(self):
+            return FakeCursor()
+
+        def ping(self, reconnect=False):
+            self.pings += 1
+
+        def commit(self):
+            self.commits += 1
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setitem(sys.modules, "pymysql", types.SimpleNamespace(connect=lambda **kw: FakeConn(**kw)))
+    database = Database("mysql://u:p@127.0.0.1:3306/cb")
+    for _ in range(3):
+        with database.tx() as c:
+            c.run("SELECT 1")
+    assert len(made) == 1 and made[0].pings == 2 and made[0].commits == 3      # 同一條連線用了 3 次
+    with pytest.raises(RuntimeError):
+        with database.tx() as c:
+            c.run("SELECT boom")
+    assert made[0].closed                                                     # 出錯的連線不放回池子
+    with database.tx() as c:
+        c.run("SELECT 1")
+    assert len(made) == 2 and not made[1].closed
