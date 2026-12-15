@@ -23,7 +23,7 @@ from datetime import date
 import requests
 from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, request, url_for
 
-from . import metrics
+from . import db, metrics
 from .auth import get_material_or_abort, login_required
 from .material_ai import _grounded, _chars
 from .quiz_engine import LLMError, _parse_json, _tokens, _units, build_document, llm_configured
@@ -212,7 +212,7 @@ def _record(usage: dict | None) -> None:
     if usage:
         metrics.record_llm_call(user=g.user, success=usage["success"], model=usage["model"],
                                 input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"],
-                                latency_ms=usage["latency_ms"], cost_usd=usage["cost_usd"])
+                                latency_ms=usage["latency_ms"], cost_usd=usage["cost_usd"], feature="qa")
 
 
 NOTES = {
@@ -238,6 +238,9 @@ def answer(material, q: str) -> dict:
     hist = store()["history"].setdefault((g.user.id, material.id), [])
     hist.insert(0, result)
     del hist[QA_HISTORY:]
+    repo = db.get()
+    if repo:
+        repo.insert_qa(g.user.id, material.id, result)
     current_app.logger.info("qa uid=%s material=%s mode=%s found=%s", g.user.id, material.id,
                             result["mode"], result["found"])
     return result

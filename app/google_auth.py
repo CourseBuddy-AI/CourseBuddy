@@ -92,6 +92,6 @@ def init_google(app) -> None:
         if user is None:
             info = token["userinfo"]
             user = User(uid, info.get("name") or email, initial_role(email), email)
-            store.users[uid] = user
+            store.add_user(user)
         start_session(user)
         return redirect(url_for("main.dashboard"))

@@ -1,6 +1,6 @@
-"""示範用的記憶體資料庫（負責：陳儀珊）。
+"""資料放在記憶體；有設定 DATABASE_URL 時同步寫進 MySQL（app/db.py，負責：陳儀珊）。
 
-之後換成 SQLite / PostgreSQL 時，只要維持同樣的屬性與方法即可。
+畫面一律讀記憶體；新增、修改都經過這裡的方法，方法裡再寫進資料庫（self.db）。
 其他組員需要的欄位（例如作答紀錄）可以直接加在這裡，PR 請標陳儀珊審核。
 """
 from __future__ import annotations
@@ -71,6 +71,7 @@ class Store:
         }
         self._ids = itertools.count(1)
         self.materials: dict[int, Material] = {}
+        self.db = None           # app/db.py 接上 MySQL 後會設定；None 表示只放記憶體
         self.add_material("AI 導論 第 3 週：學習方式與過擬合", "alice", SAMPLE_AI_WEEK3, "AI_week3.pdf")  # id 1
         self.add_material("Bob 的私人筆記：梯度下降", "bob", SAMPLE_BOB_NOTE)                         # id 2
         self.add_material("神經網路與反向傳播", "betty", SAMPLE_BETTY, "NN_basics.pdf")                # id 3
@@ -80,8 +81,10 @@ class Store:
                      filename: str | None = None, kind: str = "pdf",
                      starts: list[int] | None = None, source_url: str | None = None,
                      demo: bool = False) -> Material:
-        m = Material(next(self._ids), title, owner_id, list(pages), filename,
+        m = Material(0, title, owner_id, list(pages), filename,
                      kind=kind, starts=list(starts or []), source_url=source_url, demo=demo)
+        # 有資料庫時講義編號用 MySQL 的 AUTO_INCREMENT，重開伺服器也不會重複
+        m.id = self.db.insert_material(m) if self.db else next(self._ids)
         self.materials[m.id] = m
         return m
 
@@ -89,6 +92,16 @@ class Store:
         return [m for m in self.materials.values() if m.owner_id == user_id]
 
     # ---------- 使用者 ----------
+    def add_user(self, user: User) -> User:
+        self.users[user.id] = user
+        self.save_user(user)
+        return user
+
+    def save_user(self, user: User) -> None:
+        """使用者資料改了之後呼叫（例如登出時 session_epoch +1），有資料庫就寫回去。"""
+        if self.db:
+            self.db.save_user(user)
+
     def user_by_email(self, email: str) -> User | None:
         email = email.lower()
         return next((u for u in self.users.values() if u.email.lower() == email), None)
@@ -99,4 +112,5 @@ class Store:
         u = self.users[user_id]
         # session 只存 uid，角色每次請求都從這裡重新讀，所以改完下一個請求就生效
         u.role = role
+        self.save_user(u)
         return u

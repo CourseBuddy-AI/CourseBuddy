@@ -23,7 +23,7 @@ from datetime import date
 import requests
 from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, url_for
 
-from . import metrics
+from . import db, metrics
 from .auth import get_material_or_abort, login_required
 from .quiz_engine import LLMError, _parse_json, _tokens, build_document, llm_configured
 
@@ -260,6 +260,9 @@ def organize(material) -> dict:
         raise MaterialAIError("failed", detail) from None
     _record(usage)
     store()["cache"][material.id] = summary
+    repo = db.get()
+    if repo:
+        repo.save_summary(material.id, summary)
     current_app.logger.info("material_ai summarized uid=%s material=%s pages=%s/%s", g.user.id,
                             material.id, summary["covered_pages"], summary["total_pages"])
     return summary
@@ -269,7 +272,7 @@ def _record(usage: dict | None) -> None:
     if usage:
         metrics.record_llm_call(user=g.user, success=usage["success"], model=usage["model"],
                                 input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"],
-                                latency_ms=usage["latency_ms"], cost_usd=usage["cost_usd"])
+                                latency_ms=usage["latency_ms"], cost_usd=usage["cost_usd"], feature="summary")
 
 
 MESSAGES = {
