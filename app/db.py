@@ -648,6 +648,47 @@ def connect(app, url: str) -> Repo:
     return repo
 
 
+# ---------------- init-db 的檢查與錯誤說明 ----------------
+_BINLOG_FIX = ("解法（擇一）：\n"
+               "  1. 用 root 建一次：mysql -u root -p coursebuddy < db/schema.sql\n"
+               "  2. 用 root 執行 SET GLOBAL log_bin_trust_function_creators = 1; 再跑一次 flask --app run init-db\n"
+               "詳見 db/README.md 的「init-db 失敗時」。")
+
+
+def expected_programs(sql: str) -> tuple[list[str], list[str]]:
+    """schema.sql 裡要建的觸發程序與預存程序名稱。"""
+    triggers, procs = [], []
+    for s in split_sql(sql):
+        m = re.match(r"(?is)^CREATE\s+(TRIGGER|PROCEDURE)\s+`?(\w+)", s.lstrip())
+        if m:
+            (triggers if m.group(1).upper() == "TRIGGER" else procs).append(m.group(2))
+    return triggers, procs
+
+
+def missing_programs(database: "Database", sql: str) -> list[str]:
+    """MySQL 上實際查 information_schema，回傳沒建成功的觸發程序／預存程序。"""
+    triggers, procs = expected_programs(sql)
+    with database.tx() as c:
+        have_t = {r[0] for r in c.all("SELECT TRIGGER_NAME FROM information_schema.TRIGGERS "
+                                       "WHERE TRIGGER_SCHEMA = DATABASE()")}
+        have_p = {r[0] for r in c.all("SELECT ROUTINE_NAME FROM information_schema.ROUTINES "
+                                       "WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE'")}
+    return [t for t in triggers if t not in have_t] + [p for p in procs if p not in have_p]
+
+
+def init_db_hint(e: Exception) -> str:
+    """init-db 失敗時，把 MySQL 錯誤碼換成中文說明與解法。"""
+    code = e.args[0] if e.args and isinstance(e.args[0], int) else None
+    msg = f"init-db 沒有完成：{e}"
+    if code == 1419:
+        return (msg + "\nMySQL 開著二進位日誌（binary log），沒有 SUPER 權限的帳號不能建觸發程序。"
+                "資料表可能已經建好，但觸發程序和預存程序沒有建。\n" + _BINLOG_FIX)
+    if code in (1044, 1142, 1227, 1370):
+        return (msg + "\n帳號權限不夠。用 root 補上 db/README.md「第一次設定」裡的 GRANT，"
+                "再跑一次 flask --app run init-db。")
+    return msg
+
+
 def init_app(app) -> None:
     import os
     import sys
@@ -658,7 +699,18 @@ def init_app(app) -> None:
         """建立資料表與觸發程序（db/schema.sql，可重複執行，不會清掉資料）。"""
         if not url:
             raise click.ClickException("請先設定 DATABASE_URL，例如 mysql://coursebuddy:密碼@127.0.0.1:3306/coursebuddy")
-        n = Database(url).run_script(SCHEMA_FILE.read_text(encoding="utf-8"))
+        database = Database(url)
+        sql = SCHEMA_FILE.read_text(encoding="utf-8")
+        try:
+            n = database.run_script(sql)
+        except Exception as e:  # noqa: BLE001 - 換成看得懂的說明再丟出去
+            raise click.ClickException(init_db_hint(e)) from e
+        if database.kind == "mysql":
+            missing = missing_programs(database, sql)
+            if missing:
+                raise click.ClickException(
+                    "init-db 跑完了，但資料庫裡少了這些觸發程序／預存程序：" + "、".join(missing)
+                    + "\n" + _BINLOG_FIX)
         click.echo(f"OK：執行了 {n} 個 SQL 敘述")
 
     # init-db 本身就是要建表，這時候資料表還不存在，不能先連線讀資料
