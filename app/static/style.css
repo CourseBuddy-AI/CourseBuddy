@@ -413,3 +413,9 @@ code { font-size:.92em; background:#f3f4f6; border-radius:4px; padding:0 4px; }
 .qa-a { margin:0 0 4px; }
 .qa-quotes { margin:4px 0 0; padding-left:18px; }
 .qa-note { margin:4px 0 0; }
+
+/* 講義頁：刪除講義（先展開才看得到按鈕，避免誤按） */
+.delete-material { margin-top:8px; }
+.delete-material summary { cursor:pointer; color:var(--warn); }
+.delete-material p { margin:6px 0; }
+.btn-danger { color:#fff; background:var(--warn); border-color:var(--warn); }

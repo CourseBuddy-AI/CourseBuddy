@@ -7,10 +7,12 @@
 啟用後的做法：
 - 開機時把資料庫裡的資料讀回記憶體（使用者、講義、測驗、作答、錯題本、回饋、提醒、問答、AI 整理），
   所以重開伺服器資料還在。資料庫是空的時候，先把內建的示範帳號與講義寫進去。
-- 之後每次新增或修改（上傳講義、出題、作答、回饋、改角色、登出、提醒、問答、旗標變更、LLM 呼叫、實驗事件）
-  都同步寫進資料庫（write-through）。畫面照舊讀記憶體，速度不變。
-- 錯題本與複習排程：程式依作答紀錄重算（和線上一樣的規則，含加強複習）；
-  MySQL 這邊另有觸發程序 trg_attempt_update_wrong_book 維護 wrong_items／review_schedule 兩張表，給報表與 SQL 查詢用。
+- 之後每次新增、修改或刪除（上傳講義、刪除講義、出題、作答、回饋、改角色、登出、提醒、問答、旗標變更、
+  LLM 呼叫、實驗事件）都同步寫進資料庫（write-through）。畫面照舊讀記憶體，速度不變。
+  刪除講義只刪 materials 一列，其他資料由外鍵 ON DELETE CASCADE 一起刪掉。
+- 錯題本與複習排程：開機時程式依作答紀錄重算（和線上一樣的規則，含加強複習）。
+  作答時 MySQL 的觸發程序 trg_attempt_update_wrong_book 處理第 1、3、7 天，程式在同一個 transaction
+  補上加強複習與對照組的提前訂正，所以 wrong_items／review_schedule 和畫面上的錯題本一致。
 - 功能旗標仍以 flags.json 為準（多個 worker 熱重載要用），資料庫存一份副本與變更稽核（flag_audit）。
 
 SQL 一律用 %s 參數，不拼字串（防 SQL injection）。測試用 sqlite:// 跑同一套 SQL（見 tests/test_db.py）。
@@ -229,13 +231,69 @@ class Repo:
                           "VALUES (%s, %s, %s, %s)", (question_id, no, opt, _b(right)))
         return qid
 
-    def insert_attempt(self, a, option_no: int) -> None:
+    def insert_attempt(self, a, option_no: int, wrong_item=None) -> None:
+        """寫一筆作答；有給 wrong_item（這筆作答之後這題的錯題狀態）就在同一個 transaction 同步錯題本。"""
         # 題目在資料庫的主鍵是 question_id，程式裡用（測驗, 第幾題）找，所以用 INSERT … SELECT
         with self.db.tx() as c:
             c.run("INSERT INTO attempts (user_id, question_id, option_no, answered_on, "
                   "ai_quiz_variant, spaced_reminder_variant) "
                   "SELECT %s, question_id, %s, %s, %s, %s FROM questions WHERE quiz_id = %s AND qi = %s",
                   (a.user_id, option_no, a.on.isoformat(), a.ai_quiz, a.spaced_reminder, a.quiz_id, a.qi + 1))
+            if wrong_item is not None:
+                self._sync_wrong_item(c, wrong_item, a.on)
+
+    def _sync_wrong_item(self, c, item, day: date) -> None:
+        """把程式算出的錯題狀態寫進 wrong_items／review_schedule。
+
+        MySQL 的觸發程序 trg_attempt_update_wrong_book 在 INSERT attempts 時已經處理第 1、3、7 天；
+        這裡在同一個 transaction 裡補上觸發程序不管的部分，結果和畫面上的錯題本一樣：
+        - 第 7 天之後的加強複習（review_schedule 第 4 筆以後）
+        - 對照組在錯題本提前重做答對：還沒到期的排程不能填 done_on（CHECK done_on >= due_date），直接刪掉
+        已經一致的列不會再寫；沒有觸發程序的資料庫（測試用的 SQLite）也會得到同樣的結果。
+        """
+        row = c.one("SELECT question_id FROM questions WHERE quiz_id = %s AND qi = %s", (item.quiz_id, item.qi + 1))
+        if row is None:
+            return
+        question_id = row[0]
+        found = c.one("SELECT wrong_item_id FROM wrong_items WHERE user_id = %s AND question_id = %s",
+                      (item.user_id, question_id))
+        ease = round(item.ease, 2)
+        if found is None:
+            wid = c.insert("INSERT INTO wrong_items (user_id, question_id, wrong_on, ease, lapses) "
+                           "VALUES (%s, %s, %s, %s, %s)",
+                           (item.user_id, question_id, item.wrong_on.isoformat(), ease, item.lapses))
+        else:
+            wid = found[0]
+            c.run("UPDATE wrong_items SET wrong_on = %s, ease = %s, lapses = %s WHERE wrong_item_id = %s",
+                  (item.wrong_on.isoformat(), ease, item.lapses, wid))
+        existing = {seq: (_date(due), _date(done)) for seq, due, done in
+                    c.all("SELECT seq, due_date, done_on FROM review_schedule WHERE wrong_item_id = %s", (wid,))}
+        c.run("DELETE FROM review_schedule WHERE wrong_item_id = %s AND seq > %s", (wid, len(item.due)))
+        for seq, due in enumerate(item.due, start=1):
+            old = existing.get(seq)
+            done_on = None
+            if seq <= item.stage:                       # 這一次已經完成
+                if old is not None and old[0] == due and old[1] is not None:
+                    done_on = old[1]                    # 之前就完成了，保留原本的完成日
+                elif day >= due:
+                    done_on = day                       # 這次作答完成的
+                else:                                   # 對照組提前訂正：沒有到期的排程可以完成
+                    if old is not None:
+                        c.run("DELETE FROM review_schedule WHERE wrong_item_id = %s AND seq = %s", (wid, seq))
+                    continue
+            if old is None:
+                c.run("INSERT INTO review_schedule (wrong_item_id, seq, due_date, done_on) VALUES (%s, %s, %s, %s)",
+                      (wid, seq, due.isoformat(), done_on and done_on.isoformat()))
+            elif old != (due, done_on):
+                c.run("UPDATE review_schedule SET due_date = %s, done_on = %s WHERE wrong_item_id = %s AND seq = %s",
+                      (due.isoformat(), done_on and done_on.isoformat(), wid, seq))
+
+    def delete_material(self, material_id: int, owner_id: str) -> int:
+        """刪除一份講義。頁面、AI 整理、測驗、題目、選項、作答、錯題、複習排程、回饋、問答
+        都由外鍵的 ON DELETE CASCADE 一起刪掉（報告 3.2、6.11）。回傳刪掉幾份講義（0 或 1）。"""
+        with self.db.tx() as c:
+            return c.run("DELETE FROM materials WHERE material_id = %s AND owner_id = %s",
+                         (material_id, owner_id)).rowcount
 
     def save_feedback(self, user_id: str, quiz_id: int, qi: int, state: dict) -> None:
         with self.db.tx() as c:

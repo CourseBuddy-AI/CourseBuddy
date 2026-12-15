@@ -25,12 +25,14 @@ spaced_reminder（H1）
 """
 from __future__ import annotations
 
+import copy
 import itertools
 import os
 import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 import click
 from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template,
@@ -289,6 +291,29 @@ def apply_answer(store: FeatureStore, a: Attempt, spaced_on: bool) -> tuple[Wron
     return item, review_completed, fixed, mastered
 
 
+def preview_answer(store: FeatureStore, a: Attempt, spaced_on: bool) -> WrongItem | None:
+    """這筆作答「之後」這題的錯題狀態，不改 store（給資料庫先寫入用；規則和 apply_answer 完全一樣）。"""
+    key = (a.user_id, a.quiz_id, a.qi)
+    current = store.wrong.get(key)
+    scratch = SimpleNamespace(wrong={key: copy.deepcopy(current)} if current is not None else {})
+    item, _, _, _ = apply_answer(scratch, a, spaced_on)
+    return item
+
+
+def remove_material_data(material_id: int) -> list[int]:
+    """講義被刪除時，清掉記憶體裡跟它有關的測驗、作答、錯題與回饋（資料庫那邊由 ON DELETE CASCADE 處理）。
+    回傳被刪掉的測驗編號。出題次數（quota）不退：刪講義不能換到更多出題次數。"""
+    gone = [qid for qid, quiz in fs().quizzes.items() if quiz.material_id == material_id]
+    dead = set(gone)
+    for qid in gone:
+        del fs().quizzes[qid]
+    fs().attempts[:] = [a for a in fs().attempts if a.quiz_id not in dead]
+    for store_dict in (fs().wrong, fs().feedback):
+        for key in [k for k in store_dict if k[1] in dead]:
+            del store_dict[key]
+    return gone
+
+
 def record_answer(quiz: Quiz, qi: int, chosen: str) -> dict:
     """記錄對錯、更新錯題本與複習排程，回傳結果（不含解析：解析要看 ai_quiz）。"""
     q = get_question_or_abort(quiz, qi)
@@ -299,20 +324,24 @@ def record_answer(quiz: Quiz, qi: int, chosen: str) -> dict:
     retry = has_answered(user.id, quiz.id, qi)
     attempt = Attempt(user.id, quiz.id, qi, chosen, correct, day,
                       variant_of("ai_quiz", user), variant_of("spaced_reminder", user))
+    spaced_on = enabled_for("spaced_reminder", user)
     if fs().db:
-        fs().db.insert_attempt(attempt, q["options"].index(chosen) + 1)
+        # 作答和這題錯題本的新狀態寫在同一個 transaction：資料庫的 wrong_items／review_schedule
+        # 和畫面上的錯題本一致（含加強複習、對照組提前訂正）。先寫資料庫，失敗就不改記憶體。
+        fs().db.insert_attempt(attempt, q["options"].index(chosen) + 1,
+                               wrong_item=preview_answer(fs(), attempt, spaced_on))
     fs().attempts.append(attempt)
     if retry:
         # H2：同一題第二次作答的正確率（value 1 = 答對、0 = 答錯）
         metrics.record("question_retry", "ai_quiz", user=user, value=1 if correct else 0)
 
-    item, review_completed, fixed, mastered = apply_answer(fs(), attempt, enabled_for("spaced_reminder", user))
+    item, review_completed, fixed, mastered = apply_answer(fs(), attempt, spaced_on)
     if review_completed and fixed:
         # H1 只算第 1、3、7 天的複習；加強複習不記，實驗數字不變
         metrics.record("review_completed", "spaced_reminder", user=user)
     out = {"correct": correct, "answer": q["answer"], "chosen": chosen,
            "retry": retry, "review_completed": review_completed}
-    if enabled_for("spaced_reminder", user) and item is not None:
+    if spaced_on and item is not None:
         # 只給 ON 組看：下一次複習日期，或已經熟了
         out["next_review"] = item.next_due()
         out["mastered"] = mastered
